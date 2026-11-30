@@ -1,8 +1,9 @@
 import {colourKeys, riderRoles, outfitFor, fittingColour} from './wardrobe.js';
+import {avatarGear,companionFor,companionIds} from './pet-config.js';
+import {portraitControls} from './portrait-controls.js';
 import './style.css';
 import './lobby.css';
-import {SceneryTrial,trialRouteId} from './scenery.js';
-import {paintScenicControls,groveFeedback} from './scenic-controls.js';
+import {artScenes} from './scenery.js';
 import {glyph,emblem,viewNames,viewPicture} from './icons.js';
 import {loadMountain,clamp,resortName,formatTime,difficultyName} from './mountain.js';
 import {TrailMap} from './map.js';
@@ -10,13 +11,13 @@ import {changeMapSort,defaultMapSort,mapSortFields,mapTravelActions,sortedMapRou
 import {canRecordGame,recordGame,captureGameAudio,GAME_CLIP_SECONDS} from './game-recording.js';
 import {appleMobile,canShareVideo,shareVideoFile} from './web-video-export.js';
 import {ActivityMeter,activityTotals,mergeSkiProgress} from './ski-engagement.js';
-import {createRankings} from './activity-rankings.js';
+import {createRankings,rankSubmissionKey} from './activity-rankings.js';
 import {capturePhoto,createPhotoEditor} from './field-photo.js';
 import {descentTotals} from './piste-splits.js';
 import {createPisteProgress,readPisteMarks} from './piste-progress.js';
 import {MountainSound} from './sound.js';
 import {MountainMusic,tracks,musicFor} from './music.js';
-import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,canPublishVideo,publishVideo,photoActions,savePhoto,videoSaveAvailable,saveGameVideo,engagementAvailable,cloudRead,cloudWrite,gameVibration} from './platform.js';
+import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,canPublishVideo,publishVideo,photoActions,savePhoto,videoSaveAvailable,saveGameVideo,engagementAvailable,cloudRead,cloudWrite,gameVibration,authorHintAvailable} from './platform.js';
 import {createMountainClimate,timeOptions,weatherOptions} from './environment.js';
 import {setLanguage,t,label} from './language.js';
 import {heading,button,choice,seg,row,settingsPanel,environmentPanel,controlsPanel} from './settings.js';
@@ -31,12 +32,16 @@ const setupOptions={
   color:colourKeys.map(id=>[id])
 };
 const prefs={view:'first',outsideView:'follow',quality:'auto',assist:true,variedMoves:true,sound:false,controls:true,
-  time:'auto',weather:'auto',language:'zh',music:true,followMusic:true,track:'ridge',volume:75,tilt:false};
+  time:'auto',weather:'auto',language:'zh',music:true,followMusic:true,track:'ridge',volume:75,tilt:false,companionId:null,artEnabled:false,artScene:'auto'};
 const chosenSetup={};
-const trial=new SceneryTrial();
 function applySavedPreferences(){
   const previous=read(prefKey,{});
   Object.assign(prefs,previous);
+  prefs.companionId=companionFor(previous.companionId)?previous.companionId:null;
+  delete prefs.petId;delete prefs.companion;
+  prefs.artEnabled=previous.artEnabled===true;
+  prefs.artScene=artScenes.some(s=>s.id===previous.artScene)?previous.artScene:'auto';
+  delete prefs.headwear;delete prefs.headwearColour;
   prefs.outfits=Object.fromEntries(riderRoles.filter(role=>colourKeys.includes(previous.outfits?.[role]))
     .map(role=>[role,previous.outfits[role]]));
   if(!motionSupported)prefs.tilt=false;
@@ -54,6 +59,10 @@ function applySavedPreferences(){
   if(!weatherOptions.some(o=>o.id===prefs.weather))prefs.weather='auto';
   if(!viewNames[prefs.view])prefs.view='first';
   if(!viewNames[prefs.outsideView]||prefs.outsideView==='first')prefs.outsideView='follow';
+  if(avatarGear(prefs)==='run'){
+    if(prefs.view==='tips')prefs.view='follow';
+    if(prefs.outsideView==='tips')prefs.outsideView='follow';
+  }
   prefs.volume=clamp(Number.isFinite(+prefs.volume)?+prefs.volume:75,0,100);
 }
 const sound=new MountainSound(),music=new MountainMusic(sound),climate=createMountainClimate();
@@ -61,7 +70,7 @@ let mapRegion='',mapPicked=false,clearedMarks;
 let data,world,large,pisteProgress,routeId=prefs.resort+'-classic',mapId=routeId,summitChoice='';
 let sharedRouteId=new URLSearchParams(location.search).get('run');
 let lastArrival=null;
-let screen='home',page='',recordTab='explore',busy=false,toastTimer,focusBack,restoreRequested=false,recorded=false,tray=false;
+let screen='home',page='',recordTab='distance',busy=false,toastTimer,focusBack,restoreRequested=false,recorded=false,tray=false;
 const keys=new Set(),holds=new Set(),touches=new Map(),drivePointers=new Map();
 let drag=0,trim=0,multi=null,backDepart=false;
 let activity,device;
@@ -89,7 +98,10 @@ const skiDistance=n=>Math.round(n)<1000?Math.round(n)+' m':km(n);
 const resort=id=>label(resortName(id));
 const tick='<span class="tick">'+glyph('check',14)+'</span>';
 const tilt=new TiltSteering(updateInputs,reason=>announce(reason==='denied'?t('体感权限未开启，可拖动雪面转弯。','Motion access was declined. Drag the snow to steer.'):t('当前未收到倾斜信号，可拖动雪面转弯。','No tilt signal yet. Drag the snow to steer.')));
-function announce(message){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),2700);}
+function announce(message,ms=2700){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),ms);}
+function authorHint(){
+  if(authorHintAvailable())announce(t('可以先关注作者。点右上角「···」，再点作者旁的「关注」。','You can follow the creator from the top-right menu.'),4600);
+}
 function refreshMusic(){
   const mode=screen;
   music.configure(prefs.music, prefs.volume,prefs.followMusic?musicFor(mode,world?.conditions,world?.sim):prefs.track);
@@ -110,12 +122,12 @@ function showCameraMode(){
   control.setAttribute('aria-pressed',String(first));control.hidden=screen==='lift'||!!world?.flat;
   $('#tray-tools [data-act="view"]').hidden=!!world?.flat;
 }
+const availableViews=()=>Object.entries(viewNames).filter(([id])=>id!=='tips'||avatarGear(prefs)!=='run');
 function switchCamera(view){
-  if(!viewNames[view])return;
+  if(!availableViews().some(([id])=>id===view))return;
   prefs.view=view;if(view!=='first')prefs.outsideView=view;
   world?.cameraChanged();showCameraMode();save();if(watching())hudVisible(true);
 }
-let fittingFront=false;
 const fittingAtlas=gear=>import.meta.env.BASE_URL+'assets/art/fitting-'+gear+'.webp';
 function outfitName(look){return t(look.name,look.english);}
 function swatches(){
@@ -124,49 +136,84 @@ function swatches(){
     return '<button class="swatch outfit-chip" aria-label="'+name+'" title="'+name+'" data-choice="color" data-value="'+id+'" aria-pressed="'+(prefs.color===id)+'" style="--coat:'+look.coat+';--accent:'+look.accent+';--trousers:'+look.pants+'"><span>'+name+'</span></button>';
   }).join('');
 }
-function modelStyle(role,front){
-  const key=role===prefs.gender?prefs.color:fittingColour(role,prefs.outfits);
-  const x=colourKeys.indexOf(key),y=riderRoles.indexOf(role)*2+Number(front);
-  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-position:'+(100*x/(colourKeys.length-1))+'% '+(y*100/7)+'%';
+const riderColour=role=>role===prefs.gender?prefs.color:fittingColour(role,prefs.outfits);
+function modelStyle(role,angle=0){
+  const x=colourKeys.indexOf(riderColour(role)),y=riderRoles.indexOf(role)*3+angle;
+  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-position:'+(100*x/(colourKeys.length-1))+'% '+(y*100/11)+'%';
 }
+const petAtlas=import.meta.env.BASE_URL+'assets/art/fitting-pets.webp';
+function petStyle(id,angle=2){
+  return 'background-image:url('+petAtlas+');background-position:'+(100*companionIds.indexOf(id)/(companionIds.length-1))+'% '+(angle*50)+'%';
+}
+const gearName=()=>label(avatarGear(prefs)==='board'?'单板':'双板');
+const companionName=id=>{const c=companionFor(id);return c?t(c.name,c.english):t('无伴跑','No companion');};
 function showHomeRider(){
   const home=$('#home-rider'),look=outfitFor(prefs.gender,prefs.color);
-  const role=label(setupOptions.gender.find(([id])=>id===prefs.gender)[1]);
-  const gear=label(setupOptions.gear.find(([id])=>id===prefs.gear)[1]);
-  home.querySelector('.fitting-model').setAttribute('style',modelStyle(prefs.gender,false));
+  const role=label(setupOptions.gender.find(([id])=>id===prefs.gender)[1]),gear=gearName(),detail=outfitName(look);
+  home.querySelector('.fitting-model').setAttribute('style',modelStyle(prefs.gender));
   $('#kit-rider').textContent=role+' · '+gear;
-  $('#kit-colour').textContent=outfitName(look);
+  $('#kit-colour').textContent=detail;
   home.style.setProperty('--coat',look.coat);home.style.setProperty('--accent',look.accent);
-  home.setAttribute('aria-label',t('换装，','Change outfit, ')+role+' · '+gear+' · '+outfitName(look));
+  home.setAttribute('aria-label',t('换装，','Change outfit, ')+role+' · '+gear+' · '+detail);
 }
-function fittingRoom(){
-  const turn=fittingFront?t('看背面','Back view'):t('看正面','Front view');
-  if(screen==='home'){
-    const name=outfitName(outfitFor(prefs.gender,prefs.color));
-    const age=prefs.gender==='boy'||prefs.gender==='girl'?' · '+t('5–6 岁','Ages 5–6'):'';
-    return '<header class="lobby-fit-head"><h2>'+t('滑雪装扮','Ski outfit')+'</h2><button class="icon-disc" data-act="close-panel" aria-label="'+t('关闭','Close')+'">'+glyph('close',20)+'</button></header>'+
-      '<div class="lobby-fit-body"><figure class="lobby-fit-preview"><span class="fitting-model" style="'+modelStyle(prefs.gender,fittingFront)+'"></span>'+
-      '<figcaption><strong>'+name+'</strong>'+button('fitting-turn',glyph('rotate',15)+turn,'fitting-turn')+'</figcaption></figure>'+
-      '<div class="lobby-fit-options"><fieldset><legend>'+label('角色')+age+'</legend>'+seg('gender',setupOptions.gender,prefs.gender)+'</fieldset>'+
-      '<fieldset class="fitting-colours"><legend>'+t('雪服配色','Outfit colours')+'</legend><div>'+swatches()+'</div></fieldset>'+
-      '<fieldset><legend>'+t('滑行装备','Equipment')+'</legend>'+seg('gear',setupOptions.gear,prefs.gear)+'</fieldset></div></div>';
+function showHomeCompanion(){
+  const id=prefs.companionId;
+  $('#kit-companion').textContent=companionName(id);
+  $('#companion-portrait').innerHTML=id?'<span class="pet-model" style="'+petStyle(id)+'"></span>':glyph('paw',22);
+  $('#home-companion').setAttribute('aria-label',t('更换伴滑，','Change companion, ')+companionName(id));
+}
+function fittingCard(id,kind,name,selected){
+  const label=name+' · '+t('拖动观察，或用方向键旋转','Drag or use arrow keys to look around');
+  const poster=kind==='rider'?'<span class="fitting-model" style="'+modelStyle(id)+'"></span>':
+    '<span class="pet-model" style="'+petStyle(id)+'"></span>';
+  return '<div class="fitting-role" data-selected="'+selected+'"><button class="portrait-button" data-preview="'+id+'" data-kind="'+kind+'" aria-label="'+label+'">'+
+    poster+'<span class="portrait-render" aria-hidden="true"></span><span class="portrait-angle" aria-hidden="true">'+glyph('auto',13)+t('拖动','Drag')+
+    '</span></button><button class="fitting-tag" data-choice="'+(kind==='rider'?'gender':'companionId')+
+    '" data-value="'+id+'" aria-pressed="'+selected+'">'+name+'</button></div>';
+}
+let portraitNotice=false;
+const portraits=portraitControls($('#panel'),{
+  factory:async()=>{const module=await import('./world.js');return module.createPortraitRenderer();},
+  specFor:card=>{
+    const {preview:id,kind}=card.dataset;
+    const gear=avatarGear(prefs),color=kind==='rider'?riderColour(id):null;
+    return {id,kind,gear,color,key:kind==='rider'?[id,gear,color].join('|'):id};
+  },
+  fallback:(card,angle)=>{
+    const {preview:id,kind}=card.dataset;
+    card.dataset.portraitState='fallback';
+    card.querySelector('.fitting-model,.pet-model')?.setAttribute('style',kind==='rider'?modelStyle(id,angle):petStyle(id,angle));
+  },
+  error:(unavailable)=>{
+    if(portraitNotice)return;
+    portraitNotice=true;
+    announce(unavailable?t('此设备无法开启 3D 预览，仍可拖动查看静态视图。','Live 3D is unavailable here. Drag for the static views.'):
+      t('模型暂未载入。可继续拖动静态视图，或再试一次。','The model has not loaded. Drag for the static views or try again.'));
   }
-  const roles=setupOptions.gender.map(([id,name])=>{
-    const age=['boy','girl'].includes(id)?'<small>'+t('5–6 岁','Ages 5–6')+'</small>':'';
-    return '<button class="fitting-role" data-choice="gender" data-value="'+id+'" aria-pressed="'+(prefs.gender===id)+'">'+
-      '<span class="fitting-model" style="'+modelStyle(id,fittingFront)+'"></span><span class="fitting-tag">'+label(name)+age+'</span></button>';
-  }).join('');
+});
+function fittingRoom(){
+  const garment='<fieldset class="fitting-colours"><legend>'+t('雪服配色','Outfit colours')+'</legend><div>'+swatches()+'</div></fieldset>';
+  const equipment='<fieldset><legend>'+t('滑行装备','Equipment')+'</legend>'+seg('gear',setupOptions.gear,prefs.gear)+'</fieldset>';
+  const roles=setupOptions.gender.map(([id,name])=>fittingCard(id,'rider',label(name),prefs.gender===id)).join('');
   return heading('RIDER','角色',t('雪服试穿','Fitting room'))+
-    '<div class="fitting-bar">'+seg('gear',setupOptions.gear,prefs.gear)+button('fitting-turn',glyph('rotate',17)+turn,'fitting-turn')+'</div>'+
-    '<div class="fitting-rack" role="group" aria-label="'+label('角色')+'">'+roles+'</div>'+
-    '<fieldset class="fitting-colours"><legend>'+t('整套配色','Outfit colours')+'</legend><div>'+swatches()+'</div></fieldset>';
+    '<div class="fitting-bar">'+equipment+'</div>'+
+    '<p class="fitting-hint">'+t('直接拖动图片观察，点名字选用。','Drag a portrait to look around. Tap the name to select.')+'</p>'+
+    '<div class="fitting-rack" role="group" aria-label="'+label('角色')+'">'+roles+'</div>'+garment;
+}
+function companionRoom(){
+  const cards=companionIds.map(id=>fittingCard(id,'pet',companionName(id),prefs.companionId===id)).join('');
+  return heading('COMPANION','伴滑',t('雪地伴跑','Snow companions'))+
+    '<div class="fitting-bar companion-bar"><p class="fitting-hint">'+t('直接拖动图片观察，点名字选它一起滑。','Drag a portrait to look around. Tap the name to ski together.')+'</p>'+
+    '<div class="segments">'+choice('companionId','off',companionName(null),prefs.companionId??'off','mountain')+'</div></div>'+
+    '<div class="fitting-rack pet-rack" role="group" aria-label="'+label('伴滑')+'">'+cards+'</div>'+
+    (world?.flat?'<p class="panel-foot">'+t('伴跑模型仅在 3D 模式显示。','Companions appear in 3D mode only.')+'</p>':'');
 }
 function homeChoices(){
   for(const b of $$('#resort-choices button')){
     b.textContent=resort(b.dataset.value);
     b.setAttribute('aria-pressed',String(b.dataset.value===prefs.resort));
   }
-  showHomeRider();
+  showHomeRider();showHomeCompanion();
 }
 function setupText(){
   setLanguage(prefs.language);
@@ -178,11 +225,14 @@ function setupText(){
   $('#lobby-intro').textContent=t('从红花梁出发，滑向同一座山的两面。','Two ski resorts on opposite faces of Honghualiang.');
   $('#resort-label').textContent=t('出发雪场','Starting resort');
   $('#kit-label').textContent=t('我的装扮','My outfit');$('#kit-change').textContent=t('换装','Change');
+  $('#home [data-act="records"]').textContent=rankings.title();
   function face(sel,icon,txt){for(const el of $$(sel))el.innerHTML=glyph(icon,18)+txt;}
   face('#home [data-act="start"]','lift',t('进入山顶','Enter summit'));
   face('#home [data-act="help"]','controls',t('操作指南','Controls'));
-  face('#home [data-act="scenery-start"]','eye',location.hash==='#sansuo'?t('三索上站试景','Third lift art study'):t('同趟试景','Scenery trial'));
+  face('#home [data-act="environment"]','cloud',label('环境'));
   face('#home [data-act="map"]','map',label('雪场地图'));
+  $('#companion-label').textContent=t('雪地伴跑','Snow companion');
+  $('#companion-change').textContent=t('更换','Change');
   $('#lobby-elevation').innerHTML=glyph('mountain',17)+label('红花梁')+' <i>2,110 m</i>';
   $('.loading-copy p').textContent=t('进入红花梁','Entering Honghualiang');
   $('#gl').setAttribute('aria-label',t('崇礼三维滑雪场','3D Chongli ski area'));$('#hud').setAttribute('aria-label',t('滑行仪表','Skiing instruments'));
@@ -236,7 +286,7 @@ function clearInputs(){
   world?.sim.cancelJump?.();updateInputs();
 }
 function updateInputs(){
-  const active=screen==='run'&&!page&&!busy&&!trial.frozen,viewActive=inWorld()&&!page&&!busy&&!trial.frozen;
+  const active=screen==='run'&&!page&&!busy,viewActive=inWorld()&&!page&&!busy;
   const physical=new Set(drivePointers.values());
   for(const key of keys){if(keyDirection[key])physical.add(keyDirection[key]);}
   const keyboard=Number(physical.has('right'))-Number(physical.has('left'));
@@ -260,7 +310,10 @@ function updateInputs(){
   $('#steering').style.setProperty('--drag',(lateral*22)+'px');$('#steering').classList.toggle('edge-set',active&&Math.abs(lateral)>.72);
 }
 function hudVisible(show){
-  $('#home').hidden=screen!=='home';$('#hud').hidden=!show||!!page||trial.frozen;paintRecordButton();paintScenicControls(trial,screen,world?.sim,prefs);
+  $('#home').hidden=screen!=='home';$('#hud').hidden=!show||!!page;paintRecordButton();
+  const snowRun=avatarGear(prefs)==='run';
+  $('[data-hold="jump"]').hidden=snowRun;
+  $('[data-hold="boost"]').textContent=snowRun?t('加速跑','Sprint'):label('加速');
   document.documentElement.classList.toggle('hud-minimal',!prefs.controls||screen!=='run');
   $('#direction-pad').hidden=!watching()&&(screen!=='run'||!prefs.controls);
   $('#look-reset').hidden=!world?.looking||!!page;
@@ -310,7 +363,8 @@ function hudVisible(show){
 }
 function discardMap(){if(large){large.observer.disconnect();large=null;}}
 async function begin(id,flat=false,atHead=false){
-  if(busy)return;endTrial();checkpoint();busy=true;restoreRequested=false;activateAudio();
+  portraits.hide();
+  if(busy)return;checkpoint();busy=true;restoreRequested=false;activateAudio();
   if(prefs.tilt&&!tilt.enabled)enableTilt();
   $('#loading').hidden=false;$('#load-text').textContent=label('读取红花梁地形');
   try{
@@ -370,7 +424,7 @@ function beginDirection(direction){
   return true;
 }
 function home(){
-  endTrial();checkpoint();
+  checkpoint();
   recording?.stop();clearInputs();world?.stop();screen='home';page='';discardMap();$('#overlay').hidden=true;
   if(!data?.allRoutes.some(r=>r.id===routeId&&r.resort===prefs.resort))routeId=prefs.resort+'-classic';
   homeChoices();hudVisible(false);sound.update(0,0);refreshMusic();
@@ -389,21 +443,17 @@ function saveDescent(sim){
   lastArrival={visits:sim.pisteVisits,when};
   const first=sim.continuedFrom,route=sim.route,continued=first&&first.id!==route.id;
   const record={activityTracked:true,sessionId:when,when,routeId:continued?first.id+'+'+route.id:route.id,
-    name:continued?first.name+' → '+route.name:route.name,resort:route.destination,gear:prefs.gear,
+    name:continued?first.name+' → '+route.name:route.name,resort:route.destination,gear:avatarGear(prefs),
     time:Math.round(sim.elapsed),max:sim.maxSpeed*3.6,dist:sim.travel,drop:Math.round(sim.startY-sim.ground)};
   const previous=records.findIndex(r=>r.sessionId===when);
   if(previous<0)records.push(record);else records[previous]=record;
   store(recordKey,records.slice(-100));
 }
 function worldEvent(type,arg){
-  if(type==='grove'){groveFeedback(arg);paintScenicControls(trial,screen,world?.sim,prefs);return;}
+  if(type==='companion-error'){announce(t('伙伴未载入，可在换装中重选','Could not load the companion. Select it again in Outfit.'));return;}
+  if(type==='grove')return;
   if(screen==='run'&&(type==='hud'||type==='finish'))saveActivity(arg,type==='finish');
-  if(type==='hud'&&screen==='run'&&trial.active&&trial.touring&&!trial.frozen){
-    const projected=arg.route===trial.route?{distance:0,along:arg.along}:trial.route.closest(arg.x,arg.z);
-    if(projected.distance<100&&trial.advance(projected.along)){
-      world.previewScenery(trial,true);paintScenicControls(trial,screen,arg,prefs);
-    }
-  }
+
   if(type==='hud'&&screen==='run'){
     if(arg.feedback&&(!feedback||feedback.source!==arg.feedback))feedback={source:arg.feedback,landing:0,tree:0,skier:0};
     if(feedback&&arg.feedback===feedback.source){
@@ -425,7 +475,7 @@ function worldEvent(type,arg){
   }
   if(type==='disembark'){routeId=arg.route.id;screen=arg.mode;recorded=false;summitChoice='';
     hudVisible(true);paintHUD();refreshMusic();announce(arg.mode==='summit'?t('已到山顶，可环顾或选道','At the summit. Look around or choose a trail.'):t('已到站，可环顾或乘回程索道','At the station. Look around or take the return lift.'));}
-  if(type==='lost'){if(trial.active){trial.close();syncTrialUI();}openPanel('lost');}
+  if(type==='lost')openPanel('lost');
 }
 const discoveryQueue=[];
 let discoveryTimer;
@@ -511,7 +561,8 @@ function paintHUD(){
   $('#look-reset').hidden=!world.looking||!!page;
   $('#station-card').classList.toggle('turned',!!station&&world.looking);
   const d=Math.abs(Math.round(s.slope)),uphill=s.slope<-1.1,dir=lift?(lift.dir>0?t('上行','Ascent'):t('下行','Descent')):'';
-  const climbText=s.autoSkating?t('自动蹬行','Skating'):uphill?t('上坡 · 按住加速蹬行','Uphill · hold accelerate to push'):null;
+  const climbText=s.gear==='run'?(uphill?t('上坡 · 按住加速跑','Uphill · hold to sprint'):null):
+    s.autoSkating?t('自动蹬行','Skating'):uphill?t('上坡 · 按住加速蹬行','Uphill · hold accelerate to push'):null;
   $('#gradient').textContent=station?(station.summit?t('山顶停留','At the summit'):t('站台停留','At the station')):lift?dir:t('坡度 ','Grade ')+d+'° · '+(climbText|| (d<9?t('缓坡','Gentle'):d<20?t('中坡','Moderate'):t('陡坡','Steep')));
   $('#progress').textContent=station?'':lift?Math.round(lift.progress*100)+'%':resort(r.destination)+t('方向 · ',' · ')+Math.round(100*s.along/r.length)+'% · '+formatTime(s.elapsed);
   if(approach)$('#progress').textContent=t('通往','Towards ')+t(approach.target,approach.targetEn)+' · '+formatTime(s.elapsed);
@@ -538,10 +589,10 @@ function paintHUD(){
 function nav(k,txt,cls=''){return '<button data-act="'+k+'" class="'+cls+'" aria-current="'+(page===k)+'">'+txt+'</button>';}
 function navMarkup(){
   const item=(k,name,c)=>nav(k,label(name),c);
-  if(screen==='home')return '<span class="nav-label">'+t('红花梁 · 山顶','HONGHUALIANG')+'</span>'+button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+(lastPhoto||clip||read(videoKey,[]).length?button('share',t('分享雪场','Share the mountain'),'nav-small'):'')+nav('sources',t('地形资料','Terrain data'),'nav-small');
+  if(screen==='home')return '<span class="nav-label">'+t('红花梁 · 山顶','HONGHUALIANG')+'</span>'+button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('companion','伴滑')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+(lastPhoto||clip||read(videoKey,[]).length?button('share',t('分享雪场','Share the mountain'),'nav-small'):'')+nav('sources',t('地形资料','Terrain data'),'nav-small');
   const resume=screen==='base'?t('回到山脚','Back to the base'):screen==='trailhead'?t('回到起点','Back to trailhead'):screen==='summit'?t('回到山顶','Back to summit'):screen==='station'?t('回到站台','Back to station'):screen==='lift'?t('继续乘坐','Continue ride'):t('继续滑','Resume descent');
   const results=screen==='base'?nav('finish',t('本趟成绩','Run stats')):'';
-  return '<span class="nav-label">'+t('PAUSED · 暂停','PAUSED')+'</span>'+button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+nav('records',rankings.title())+button('share',t('分享雪场','Share the mountain'),'nav-small')+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
+  return '<span class="nav-label">'+t('PAUSED · 暂停','PAUSED')+'</span>'+button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+item('companion','伴滑')+nav('records',rankings.title())+button('share',t('分享雪场','Share the mountain'),'nav-small')+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
 }
 function openPanel(k){
   checkpoint();
@@ -555,14 +606,16 @@ function openPanel(k){
   if(k==='map'&&previousPage!=='map'){
     const r=panelRoute();mapRegion=r?.catalogResort||r?.resort||prefs.resort;mapPicked=false;clearedMarks=null;
   }
-  $('#overlay').classList.toggle('lobby-fitting',screen==='home'&&k==='rider');
+  $('#overlay').classList.toggle('lobby-fitting',screen==='home'&&['rider','companion','environment'].includes(k));
+  $('#overlay').classList.toggle('scoreboard-page',k==='records');
   $('#overlay').hidden=false;$('#overlay').setAttribute('role','dialog');$('#overlay').setAttribute('aria-modal','true');
-  $('#overlay').setAttribute('aria-label',screen==='home'&&k==='rider'?t('滑雪装扮','Ski outfit'):label('设置'));
+  $('#overlay').setAttribute('aria-label',k==='rider'?t('滑雪装扮','Ski outfit'):k==='companion'?label('伴滑'):k==='environment'?label('环境'):label('设置'));
   $('#hud').hidden=true;$('#pause-nav').innerHTML=navMarkup();renderPanel();
   if(k==='records')rankings.load(recordTab);
   if(!previousPage)$('#panel button')?.focus({preventScroll:true});
 }
 function closePanel(){
+  portraits.hide();
   if(page==='lost'){if(isMiniTool)begin(world?.sim.route?.id,true);else location.reload();return;}
   discardMap();page='';$('#overlay').hidden=true;world?.pause(false);if(screen==='run')tilt.calibrate();hudVisible(inWorld());paintHUD();focusBack?.focus?.({preventScroll:true});
 }
@@ -570,15 +623,21 @@ function sourceText(){
   if(isMiniTool)return '<p class="credit-text">'+t('部分雪道按雪场图估绘。其余雪道、索道及建筑轮廓 © OpenStreetMap 贡献者（ODbL）。高程来源 Mapzen / AWS Terrain Tiles / USGS。冬季影像来自 Copernicus Sentinel-2，林地参考 ESA WorldCover。建筑材质采用 Poly Haven（CC0）。角色、地标与开场全景为游戏重建。','Some runs are traced from resort maps. Other pistes, lifts and building outlines © OpenStreetMap contributors (ODbL). Elevation: Mapzen / AWS Terrain Tiles / USGS. Winter imagery: Copernicus Sentinel-2. Forest cover: ESA WorldCover. Building materials: Poly Haven (CC0). Riders, landmarks and the opening panorama are game reconstructions.')+'</p>';
   return '<p class="credit-text">'+t('红花梁近区采用 32 米高程网格，外围约 49 公里山地采用 240 米网格。雪道、索道和建筑轮廓来自公开测绘。山丹丹与翠菊花连接两侧雪场。','The local 32 m elevation grid is surrounded by 49 km of mountains sampled at 240 m. Surveyed pistes, lifts and buildings anchor both resorts. Lily and Aster connect the two sides.')+'</p><p class="credit-text">'+t('雪面底色来自 2025 年 1 月 21 日 Sentinel-2 影像，树群分布参考 2021 年土地覆盖。部分线路依据雪场图在地形上估绘，道宽也有估算。人物、地标外观和开场全景为游戏重建。','Snow colour comes from Sentinel-2 imagery of 21 January 2025. Tree placement follows 2021 land cover. Some trails are traced from resort maps and some widths are estimated. The rider, landmark façades and opening panorama are reconstructions.')+'</p><p class="credit-text"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors / ODbL</a> · <a href="./assets/geo/mountain.json" download>'+t('下载雪道数据','Download trail data')+'</a> · <a href="https://registry.opendata.aws/terrain-tiles/" target="_blank" rel="noopener">Mapzen / USGS</a> · <a href="https://dataspace.copernicus.eu/" target="_blank" rel="noopener">Copernicus Sentinel-2</a> · <a href="https://esa-worldcover.org/en" target="_blank" rel="noopener">ESA WorldCover</a> · <a href="https://polyhaven.com/license" target="_blank" rel="noopener">Poly Haven / CC0</a> · <a href="./assets/art/credits.txt" target="_blank" rel="noopener">'+t('美术记录','Art credits')+'</a></p>';
 }
+function companionCredit(){
+  return '<p class="credit-text">'+t('猫狗伙伴使用本地模型和蒙皮。柴犬与孟加拉猫的跑姿由游戏驱动骨骼补做。','Companions use imported skinned meshes. The Shiba and Bengal running poses are driven by the game.')+'</p>';
+}
 function renderPanel(keep=false){
+  if(page!=='rider'&&page!=='companion')portraits.hide();
   const p=$('#panel'),scroll=keep?p.scrollTop:0,openDetails=keep&&p.querySelector('.settings-detail')?.open;
   if(page==='view'){
-    p.innerHTML=heading('VIEW','视角')+'<div class="view-grid">'+Object.entries(viewNames).map(([id,txt])=>'<button class="view-tile" aria-pressed="'+(prefs.view===id)+'" data-choice="view" data-value="'+id+'">'+viewPicture(id)+'<b>'+label(txt)+'</b>'+(id===prefs.view?tick:'')+'</button>').join('')+'</div><p class="panel-foot">'+t('右上角一键切换第一人称和外部机位。拖动可环顾四周，点指南针回正。','Use the top camera switch for first or third person. Drag to look around and tap the compass to face forward.')+'</p>';
-  }else if(page==='environment')p.innerHTML=environmentPanel(prefs)+(world?.flat?'':button('scenery-open',t('在当前位置试景','Compare scenes here'),'setting-pill trial-link'));
-  else if(page==='settings')p.innerHTML=settingsPanel(prefs,music.track,sourceText())+cloudControls();
+    p.innerHTML=heading('VIEW','视角')+'<div class="view-grid">'+availableViews().map(([id,txt])=>'<button class="view-tile" aria-pressed="'+(prefs.view===id)+'" data-choice="view" data-value="'+id+'">'+viewPicture(id)+'<b>'+label(txt)+'</b>'+(id===prefs.view?tick:'')+'</button>').join('')+'</div><p class="panel-foot">'+t('右上角一键切换第一人称和外部机位。拖动可环顾四周，点指南针回正。','Use the top camera switch for first or third person. Drag to look around and tap the compass to face forward.')+'</p>';
+  }else if(page==='environment')p.innerHTML=environmentPanel(prefs,!world?.flat,inWorld()?world?.conditions?.sceneId:null);
+  else if(page==='settings')p.innerHTML=settingsPanel(prefs,music.track,sourceText()+companionCredit())+cloudControls();
   else if(page==='help')p.innerHTML=controlsPanel();
   else if(page==='rider'){
     p.innerHTML=fittingRoom();
+  }else if(page==='companion'){
+    p.innerHTML=companionRoom();
   }else if(page==='map'){
     const r=panelRoute(),side=mapRegion||r.resort,visited=t('已滑过','Skied');
     const regions=seg('mapRegion',[['wanlong',resort('wanlong')],['genting',resort('genting')]],side);
@@ -591,8 +650,8 @@ function renderPanel(keep=false){
     $$('.map-zoom button').forEach((b,i)=>b.setAttribute('aria-label',[t('缩小','Zoom out'),t('复位','Reset map'),t('放大','Zoom in')][i]));
     large=new TrailMap($('#large-map'),data,false,pisteProgress);large.select(screen==='summit'&&!summitChoice?null:r,inWorld()?world.sim:null);mapAction();
   }else if(page==='records'){
-    $('#pause-nav [data-act="records"]').textContent=rankings.title();
-    p.innerHTML=rankings.html(recordTab,pisteProgress,activityTotals(activity,pisteProgress.publicPistes));
+    for(const nav of $$('#home [data-act="records"], #pause-nav [data-act="records"]'))nav.textContent=rankings.title();
+    p.innerHTML=rankings.html(recordTab,activityTotals(activity,pisteProgress.publicPistes));
   }else if(page==='finish'){
     const s=world.sim,r=s.route;
     const lift=data.lifts.find(l=>l.id===r.finishLiftId);
@@ -606,6 +665,7 @@ function renderPanel(keep=false){
       t('雪场资源读取失败，可以重试。','Retry loading the mountain assets.');
     p.innerHTML=heading('HONGHUALIANG','红花梁',t('雪场未能载入','Unable to load the mountain'))+'<div class="recovery"><p class="credit-text">'+detail+'</p>'+button(light?'flat-mode':lost?'reload':'retry',light?t('使用轻量视图','Use lightweight view'):t('重新载入','Reload'),'launch')+'</div>';
   }
+  if(page==='rider'||page==='companion')portraits.hydrate();
   if(openDetails&&p.querySelector('.settings-detail'))p.querySelector('.settings-detail').open=true;
   p.scrollTop=scroll;
 }
@@ -670,16 +730,26 @@ function setChoice(kind,v){
   }
   if(kind==='mapRegion'){mapRegion=v;mapId=v+'-classic';summitChoice='';mapPicked=false;discardMap();renderPanel(true);return;}
   if(kind==='look'){world.lookAroundStation(v);hudVisible(true);paintHUD();return;}
-  if(kind==='recordTab'){recordTab=v;renderPanel();rankings.load(v);return;}
+  if(kind==='recordTab'){if(v==='distance'||v==='explored'){recordTab=v;renderPanel();rankings.load(v);}return;}
   if(kind==='route'){
     mapId=v;mapPicked=true;if(screen==='summit')summitChoice=v;
     for(const el of $$('.route-choice'))el.setAttribute('aria-pressed',String(el.dataset.value===v));
     large?.select(panelRoute(),inWorld()?world.sim:null);mapAction();return;
   }
-  if(Object.prototype.hasOwnProperty.call(setupOptions,kind)){
+  if(kind==='companionId'){
+    if(v!=='off'&&!companionFor(v))return;
+    if(v!=='off'&&prefs.companionId!==v)authorHint();
+    prefs.companionId=v==='off'?null:v;
+    if(prefs.companionId&&['first','tips'].includes(prefs.view)){
+      prefs.view=prefs.outsideView='follow';world?.cameraChanged();
+    }
+    world?.changeCompanion?.();
+    showCameraMode();homeChoices();hudVisible(inWorld());
+  }
+  else if(Object.prototype.hasOwnProperty.call(setupOptions,kind)){
     if(!setupOptions[kind].some(([id])=>id===v))return;
     const changed=prefs[kind]!==v;
-    if(kind==='gender'&&changed){
+    if(kind==='gender'&&prefs.gender!==v){
       if(chosenSetup.color)prefs.outfits[prefs.gender]=prefs.color;
       chosenSetup.color=prefs.color=fittingColour(v,prefs.outfits);
     }
@@ -688,6 +758,11 @@ function setChoice(kind,v){
     if(kind==='resort'){sharedRouteId=null;routeId=v+'-classic';}
     else if(changed&&world?.sim.route)world.changeRider();
     homeChoices();
+  }
+  else if(kind==='artEnabled'||kind==='artScene'){
+    if(kind==='artEnabled'){if(v==='on'&&!prefs.artEnabled)authorHint();prefs.artEnabled=v==='on';}
+    else if(v==='auto'||artScenes.some(s=>s.id===v))prefs.artScene=v;
+    world?.environment();refreshMusic();
   }
   else if(kind==='track'){prefs.track=v;prefs.followMusic=false;prefs.music=true;activateAudio();}
   else if(kind==='assist'){world?.sim.setAssist(v==='on');prefs.assist=v==='on';}
@@ -799,7 +874,7 @@ function saveImagePreview(item){
 }
 function closeImagePreview(){
   const panel=$('#save-image-preview');panel.hidden=true;panel.querySelector('img').removeAttribute('src');
-  $(trial.frozen?'#scene-photo':'#tray-photo').focus({preventScroll:true});
+  $('#tray-photo').focus({preventScroll:true});
 }
 async function exportCapture(item,manual=false,downloadOnly=false){
   if(!item||item.exporting)return item?.exporting;
@@ -852,7 +927,6 @@ function paintRecordButton(){
   const seconds=recording?Math.min(GAME_CLIP_SECONDS,Math.floor((performance.now()-recordStart)/1000)):0;
   status.hidden=!recording;
   control.hidden=!recordable();
-  const film=$('#scene-film');film.hidden=!recordable();film.setAttribute('aria-pressed',String(!!recording));film.textContent=recording?t('停止录像','Stop recording'):t('录像','Record');
   const label=recording?t('停止录像','Stop recording'):t('开始录像','Start recording');
   for(const item of [status,control]){
     item.setAttribute('aria-pressed',String(!!recording));
@@ -952,67 +1026,7 @@ async function shareRecording(){
   }finally{control.disabled=false;}
 }
 
-function syncTrialUI(){
-  const notice=$('#capture-save');
-  if(trial.frozen)$('#scenery-desk .scene-console').append(notice);
-  else if(notice.parentElement!==$('.hud-reading'))$('#piste-split').before(notice);
-  hudVisible(inWorld());paintHUD();
-}
-function endTrial(){
-  if(!trial.active)return;
-  trial.close();world?.previewScenery?.(null);syncTrialUI();
-}
-function openTrial(touring=false){
-  if(!inWorld()||!world?.previewScenery){
-    if(world?.flat)announce(t('同趟试景需要三维雪场，当前为轻量雪道视图。','Scenery trials require the 3D mountain. This device is using the lightweight view.'));
-    return;
-  }
-  if(page)closePanel();
-  if(!trial.active)trial.enter(world.sim.route,touring,world.sim.along);
-  trial.frozen=true;clearInputs();world.pause(true);world.previewScenery(trial);
-  sound.update(0,0);syncTrialUI();$('#scene-list').focus({preventScroll:true});
-}
-function leaveTrialDesk(play){
-  if(!play)endTrial();
-  else{
-    trial.sky=false;trial.tree=false;trial.fromThirdLift=false;trial.frozen=false;world.previewScenery(trial);
-  }
-  if(play&&screen==='trailhead')launch(world.sim.route);
-  else world.pause(false);
-  syncTrialUI();
-  (play?$('#scenery-chip'):$('[data-act="pause"]'))?.focus({preventScroll:true});
-}
-function scenicAction(a){
-  if(a==='scenery-start'){
-    return begin(trialRouteId,false,true).then(()=>{
-      if(screen!=='trailhead'||page)return;
-      if(location.hash==='#sansuo'&&world.stageThirdLift?.()){
-        trial.enter(world.sim.route);trial.select('ink');trial.fromThirdLift=true;trial.example=true;openTrial();return;
-      }
-      openTrial(true);
-    });
-  }
-  if(a==='scenery-open')return openTrial();
-  if(!trial.frozen)return;
-  if(a==='scenery-end'||a==='scenery-play')return leaveTrialDesk(a==='scenery-play');
-  if(a==='scenery-retry'){world.retryArt();return;}
-  if(a==='scenery-prev'||a==='scenery-next')trial.step(a==='scenery-next'?1:-1);
-  if(a==='scenery-compare')trial.original=!trial.original;
-  if(a==='scenery-example')trial.example=!trial.example;
-  if(a==='scenery-sky'){trial.tree=false;trial.sky=trial.sky===trial.id?false:trial.id;}
-  if(a==='scenery-tree'){trial.sky=false;trial.tree=!trial.tree;}
-  if(a==='scenery-tour'){
-    trial.touring=!trial.touring;trial.original=false;
-    trial.advance(trial.route.closest(world.sim.x,world.sim.z).along);
-  }
-  world.previewScenery(trial,false,a==='scenery-example'&&trial.sky===trial.id);syncTrialUI();
-}
-$('#scene-list').addEventListener('change',e=>{
-  trial.select(e.target.value);world.previewScenery(trial);syncTrialUI();
-});
 function action(a){
-  if(a.startsWith('scenery-'))return scenicAction(a);
-  if(a==='fitting-turn'){fittingFront=!fittingFront;renderPanel(true);$('#panel [data-act="fitting-turn"]').focus({preventScroll:true});return;}
   if(a==='start'||a==='retry')return begin();
   if(a==='flat-mode'&&isMiniTool)return begin(world?.sim.route?.id,true);
   if(a==='fullscreen')return screenFull();
@@ -1031,18 +1045,18 @@ function action(a){
   if(a==='tray'){tray=!tray;paintCameraTray();return;}
   if(a==='pov'){switchCamera(prefs.view==='first'?prefs.outsideView:'first');return;}
   if(a==='center-look'){world?.centerLook();if(watching())hudVisible(true);paintHUD();return;}
-  if(a==='view'&&inWorld()&&!page){const vs=Object.keys(viewNames);switchCamera(vs[(vs.indexOf(prefs.view)+1)%vs.length]);announce(label(viewNames[prefs.view])+t('视角',' camera'));return;}
-  if(['map','help','view','rider','environment','records','settings','sources'].includes(a))return openPanel(a);
+  if(a==='view'&&inWorld()&&!page){const vs=availableViews().map(([k])=>k);switchCamera(vs[(vs.indexOf(prefs.view)+1)%vs.length]);announce(label(viewNames[prefs.view])+t('视角',' camera'));return;}
+  if(['map','help','view','rider','companion','environment','records','settings','sources'].includes(a))return openPanel(a);
   if(a==='finish')return openPanel('finish');
   if(a==='rank-retry')return rankings.load(recordTab,true);
-  if(a==='rank-submit')return rankings.submit(recordTab,pisteProgress,activityTotals(activity,pisteProgress.publicPistes));
+  if(a==='rank-submit')return rankings.submit(recordTab,activityTotals(activity,pisteProgress.publicPistes));
   if(a==='sync-cloud')return syncCloud(true);
   if(a==='home')return home();
   if(a==='reload')return location.reload();
   if(a==='restart'){
     checkpoint();
     if(!world?.sim.route||watching()||screen==='lift')return begin(world?.sim.route.id||routeId);
-    endTrial();const route=data.allRoutes.find(r=>r.id===(world.sim.continuedFrom?.id||world.sim.route.id))||world.sim.route;discardMap();page='';$('#overlay').hidden=true;screen='trailhead';tray=false;recorded=false;
+    const route=data.allRoutes.find(r=>r.id===(world.sim.continuedFrom?.id||world.sim.route.id))||world.sim.route;discardMap();page='';$('#overlay').hidden=true;screen='trailhead';tray=false;recorded=false;
     clearInputs();world.trailhead(route);hudVisible(true);paintHUD();refreshMusic();return;
   }
   if(a==='launch-trail'&&screen==='trailhead')return launch(world.sim.route);
@@ -1063,7 +1077,7 @@ function action(a){
     }
     else if(mode==='join'||mode==='junction'){if(world.sim.switchRoute(r)){closePanel();paintHUD();}}
     else {
-      endTrial();closePanel();routeId=r.id;screen='trailhead';tray=false;recorded=false;
+      closePanel();routeId=r.id;screen='trailhead';tray=false;recorded=false;
       clearInputs();world.trailhead(r);hudVisible(true);paintHUD();refreshMusic();
     }
     return;
@@ -1099,7 +1113,8 @@ function action(a){
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||busy||booting||b.disabled)return;
   if(b.dataset.drive&&e.detail===0){beginDirection(b.dataset.drive);return;}
-  if(b.dataset.choice)setChoice(b.dataset.choice,b.dataset.value);
+  if(b.dataset.preview){if(e.detail===0)portraits.activate(b);}
+  else if(b.dataset.choice)setChoice(b.dataset.choice,b.dataset.value);
   else if(b.dataset.act)action(b.dataset.act);
   else if(b.dataset.hold==='jump'&&e.detail===0&&screen==='run'&&!page)world.sim.jump();
 });
@@ -1117,16 +1132,6 @@ document.addEventListener('keydown',e=>{
       const first=focusable[0],last=focusable.at(-1);
       if(first&&((e.shiftKey&&document.activeElement===first)||(!e.shiftKey&&document.activeElement===last))){
         e.preventDefault();(e.shiftKey?last:first).focus();
-      }
-    }
-    return;
-  }
-  if(trial.frozen&&!page){
-    if(e.code==='Escape'){e.preventDefault();leaveTrialDesk(false);}
-    if(e.code==='Tab'){
-      const visible=$$('#scenery-desk button,#scenery-desk select').filter(b=>b.offsetWidth&&!b.disabled);
-      if((e.shiftKey&&document.activeElement===visible[0])||(!e.shiftKey&&document.activeElement===visible.at(-1))){
-        e.preventDefault();visible[e.shiftKey?visible.length-1:0].focus();
       }
     }
     return;
@@ -1166,11 +1171,11 @@ $('#video-dialog video').addEventListener('error',()=>{
 });
 window.addEventListener('pagehide',checkpoint);
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){checkpoint();clearInputs();if(inWorld()&&!page&&!trial.frozen&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');if(busy)restoreRequested=true;sound.update(0,0,true);}
+  if(document.hidden){checkpoint();clearInputs();if(inWorld()&&!page&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');if(busy)restoreRequested=true;sound.update(0,0,true);}
   else if(screen==='home')sound.update(0,0);
   refreshMusic();
 });
-window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!trial.frozen&&!busy&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');});
+window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!busy&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');});
 for(const b of $$('.dir-key')){
   b.addEventListener('pointerdown',e=>{
     if(page||busy||e.button!==0||!beginDirection(b.dataset.drive))return;
@@ -1235,9 +1240,9 @@ for(const el of [$('#gl'),$('#steering')]){
 }
 function finishBoot(){
   device=read(deviceKey,'');
-  if(!device){device=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);store(deviceKey,device);}
+  if(!device){device=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);store(deviceKey,device,{silent:true});}
   activity=mergeSkiProgress({activity:read(activityKey,null),...readPisteMarks(read(pisteKey,[])),records:read(recordKey,[])}).activity;
-  store(activityKey,activity);
+  store(activityKey,activity,{silent:true});
   applySavedPreferences();routeId=mapId=prefs.resort+'-classic';
   setupText();refreshMusic();booting=false;
   if(isMiniTool){
@@ -1249,9 +1254,9 @@ function finishBoot(){
     if(r){routeId=r.id;prefs.resort=r.resort;homeChoices();}
   }).catch(()=>{});
 }
-const platformReady=initializePlatform([prefKey,recordKey,pisteKey,videoKey,activityKey,deviceKey],stage=>{
+const platformReady=initializePlatform([prefKey,recordKey,pisteKey,videoKey,activityKey,deviceKey,rankSubmissionKey],stage=>{
   announce(stage==='read'?t('无法读取存档，本次仍可滑行','Saved data unavailable. You can still ski.'):
-    t('当前改动暂存于本次游玩','Changes are available for this session.'));
+    t('未能确认保存，重新打开后可能丢失本次改动。','Save could not be confirmed. Changes may be lost after reopening.'));
 });
 if(platformReady)platformReady.then(finishBoot,finishBoot);
 else finishBoot();

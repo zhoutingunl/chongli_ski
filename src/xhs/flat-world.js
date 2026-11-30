@@ -1,4 +1,5 @@
 import {outfitFor} from '../wardrobe.js';
+import {avatarGear} from '../pet-config.js';
 import {LiftHelmet} from '../lift-helmet.js';
 import {nearbyLiftStation} from '../lift-access.js';
 import {Descent} from '../simulation.js';
@@ -51,7 +52,10 @@ function drawRiderMarker(ctx,opts,sim,x,y,heading,removed) {
     if(gear!=='board')line(tip,front,tip+s*(2-.8*pace),front+8+6*pace,'#607378',.95);
   }
   oval(0,0,width+1.0,4.9,0,outline);oval(0,0,width,4.2,0,look.coat);
-  if(child&&!female)oval(0,1.8,2.7,2.6,0,'#30394b');
+  if(child&&!female&&gear==='board'){
+    oval(0,2.7,4.5,5.0,0,'#9bb974');oval(0,2.7,3.8,4.35,0,'#3f7540');
+    line(-2.4,2.7,2.4,2.7,'#a3c878',.85);
+  }
   if(female)for(const side of (child?[-1,1]:[0]))oval(side*2.8,2.0,child?1.2:1.7,2.7,0,'#55392e');
   ctx.restore();
   const headY=-3.6-2.6*pace,hr=child?4.5:4.0;
@@ -230,7 +234,12 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
       ctx.fillRect(px-3,py-3,6,6);
       if(place.kind==='hall'||place.kind==='lodge')ctx.fillText(label(place.name),px+8,py+4);
     }
-    if(snowMarks.length>1)trace(snowMarks,night?'#7b9cb4':'#7d9cae',1.4);
+    if(sim.gear==='run'){
+      ctx.fillStyle=night?'#7b9cb4':'#7d9cae';
+      for(const [x,z] of snowMarks){
+        const [px,py]=position(x,z);ctx.fillRect(px-.8,py-.8,1.6,1.6);
+      }
+    }else if(snowMarks.length>1)trace(snowMarks,night?'#7b9cb4':'#7d9cae',1.4);
     for(const guest of sim.traffic.actors){
       const [ax,ay]=position(guest.x,guest.z);
       if(ax<0||ay<0||ax>w||ay>h)continue;
@@ -254,7 +263,9 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
         ctx.fillStyle=crowdColours[guest.coat];ctx.beginPath();ctx.arc(px+places[i],py,2.4,0,Math.PI*2);ctx.fill();
       });
       ctx.fillStyle=outfitFor(opts.gender,opts.color).coat;ctx.beginPath();ctx.arc(px-3,py,2.5,0,Math.PI*2);ctx.fill();
-    }else drawRiderMarker(ctx,opts,sim,px,py,heading,helmet.progress);
+    }else{
+      drawRiderMarker(ctx,opts,sim,px,py,heading,helmet.progress);
+    }
     const marker=navigation.nearbyChoices(sim);
     if(marker){
       ctx.save();ctx.font='bold 13px sans-serif';ctx.textAlign='center';ctx.lineWidth=3;
@@ -296,7 +307,8 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
       if(ride)moveLift(dt);
       else if(sim.mode==='run'&&!waiting){
         sim.tick(dt,input);
-        if(!sim.airborne&&sim.speed>.65){
+        const lastMark=snowMarks.at(-1);
+        if(!sim.airborne&&sim.speed>.65&&(sim.gear!=='run'||!lastMark||Math.hypot(sim.x-lastMark[0],sim.z-lastMark[1])>1.2)){
           snowMarks.push([sim.x,sim.z]);
           if(snowMarks.length>110)snowMarks.shift();
         }
@@ -340,7 +352,11 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
     stop(){helmet.reset();active=false;if(frame)cancelAnimationFrame(frame);frame=0;sim.mode='idle';canvas.hidden=true;},
     environment(){refreshClimate();redraw();},
     graphics:redraw,
-    changeRider(){sim.gear=opts.gear;redraw();},
+    changeRider(){
+      sim.gear=avatarGear(opts);sim.moves.reset();sim.cancelJump();
+      if(sim.gear==='run'){sim.airborne=false;sim.airHeight=0;sim.upSpeed=0;sim.y=sim.ground;sim.snowSink=0;}
+      snowMarks=[];redraw();
+    },
     cameraChanged:redraw,
     lookAroundStation(name){if(station)station.view=name;redraw();},
     lookAtBaseHall(){const hall=site('hall');if(hall){yaw=-Math.atan2(hall.x-sim.x,sim.z-hall.z);redraw();}},

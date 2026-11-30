@@ -15,9 +15,10 @@ export class TiltSteering {
 const memory = new Map();
 const writable = new Set();
 const writes = new Map();
-let version,userDataPath,onStorageIssue;
+let version,userDataPath,onStorageIssue,browserPreview=false;
 
 const sdk = () => window.xhs?.miniTool;
+export const authorHintAvailable=()=>!browserPreview&&!!sdk();
 const launchInfo = () => window.xhs?.launchOptions?.miniToolEnv;
 const allows = (minimum, ...methods) => version >= minimum &&
   methods.every(name => typeof sdk()?.[name] === 'function');
@@ -51,8 +52,26 @@ function placeControls(info) {
   }
 }
 
+function restore(key,data){
+  if(data!==null&&typeof data!=='string')throw new Error('Invalid cache response');
+  // On iOS a missing key resolves successfully with an empty string.
+  if(data!==null&&data!=='')memory.set(key,JSON.parse(data));
+  writable.add(key);
+}
+
 export async function initializePlatform(keys, storageIssue) {
   onStorageIssue = storageIssue;
+  // Only the standalone HTML wrapper sets this marker. Never fall back to
+  // browser storage after a native read failure in the actual container.
+  browserPreview=window.ridgelineLocalPreview===true&&!sdk();
+  if(browserPreview){
+    let failed=false;
+    for(const key of keys){
+      try{restore(key,window.localStorage.getItem(key));}catch{failed=true;}
+    }
+    if(failed)storageIssue('read');
+    return;
+  }
   placeControls(launchInfo()?.windowInfo);
   version = clientVersion(launchInfo()?.buildVersion);
   userDataPath=launchInfo()?.userDataPath;
@@ -81,30 +100,38 @@ export async function initializePlatform(keys, storageIssue) {
   }
 
   if (!allows(9460, 'getStorage', 'setStorage')) return;
-  await Promise.all(keys.map(async key => {
+  const restored=await Promise.all(keys.map(async key => {
     try {
-      const result = await deadline(sdk().getStorage({key}), 850);
-      if (result.data !== null && typeof result.data !== 'string') throw new Error('Invalid cache response');
-      if (result.data !== null) memory.set(key, JSON.parse(result.data));
-      writable.add(key);
-    } catch { storageIssue('read'); }
+      const result=await deadline(sdk().getStorage({key}),1400);
+      if(result?.errMsg&&result.errMsg!=='getStorage:ok')throw new Error('Cache read unconfirmed');
+      restore(key,result?.data);
+      return true;
+    } catch { return false; }
   }));
+  if(restored.some(ok=>!ok))storageIssue('read');
 }
 
 export const read = (key, fallback) => memory.has(key) ? memory.get(key) ?? fallback : fallback;
-export function store(key, value) {
-  memory.set(key, value);
-  if (!writable.has(key)) { onStorageIssue('write'); return; }
-  const data = JSON.stringify(value);
-  // Keep writes ordered, including a late reply to an earlier write.
-  const task = (writes.get(key) || Promise.resolve()).then(async () => {
-    const result = await sdk().setStorage({key, data});
-    if (result?.errMsg !== 'setStorage:ok') throw new Error('Cache write unconfirmed');
+export function store(key,value,{silent=false}={}){
+  memory.set(key,value);
+  const failed=()=>{if(!silent)onStorageIssue?.('write');return false;};
+  if(!writable.has(key))return Promise.resolve(failed());
+  const data=JSON.stringify(value);
+  if(browserPreview){
+    try{window.localStorage.setItem(key,data);return Promise.resolve(true);}
+    catch{return Promise.resolve(failed());}
+  }
+  // Queue native writes in order. A caller can be notified of a late reply
+  // without allowing its pending write to overwrite a newer value.
+  const task=(writes.get(key)||Promise.resolve()).then(async()=>{
+    const result=await sdk().setStorage({key,data});
+    if(result?.errMsg!=='setStorage:ok')throw new Error('Cache write unconfirmed');
   });
-  const settled = task.catch(() => {});
-  writes.set(key, settled);
-  deadline(task).catch(() => onStorageIssue('write'));
-  settled.then(() => { if (writes.get(key) === settled) writes.delete(key); });
+  const settled=task.catch(()=>{});
+  writes.set(key,settled);
+  const confirmation=deadline(task,2200).then(()=>true,failed);
+  settled.then(()=>{if(writes.get(key)===settled)writes.delete(key);});
+  return confirmation;
 }
 
 const canWriteClip=()=>!!userDataPath&&allows(9490,'writeFile','appendFile','getFileStorageInfo','unlink');

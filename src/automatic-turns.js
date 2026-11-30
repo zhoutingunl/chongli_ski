@@ -9,6 +9,9 @@ const smooth=(lo,hi,x)=>{
 const sprintSpeed=100/3.6, releaseSpeed=97.5/3.6;
 
 export const automaticCentreGain=.64;
+const controlling=(input,charging,steer=.055,trim=.085)=>
+  Math.abs(input.steer||0)>steer||Math.abs(input.trim||0)>trim||input.brake||charging;
+export const cruiseInput=(input,charging)=>!controlling(input,charging,.012,.012)&&!input.boost;
 export function edgeAcceleration(wanted,edgeSpeed,speed,grip=1){
   return (clamp(wanted,-speed*.74,speed*.74)-edgeSpeed)*(1.60+grip*.55);
 }
@@ -41,10 +44,10 @@ export class AutomaticTurns {
   }
 
   update(input,speed,available,charging,airborne,dt){
-    const controlling=Math.abs(input.steer||0)>.055||Math.abs(input.trim||0)>.085||input.brake||charging;
-    this.idle=controlling||input.boost ? 0 : Math.min(5,this.idle+dt);
-    this.sprint=available&&!controlling&&(speed>sprintSpeed||this.sprint&&speed>=releaseSpeed);
-    this.tuck=ease(this.tuck,this.sprint&&!airborne?1:0,controlling?22:9,dt);
+    const manual=controlling(input,charging);
+    this.idle=manual||input.boost ? 0 : Math.min(5,this.idle+dt);
+    this.sprint=available&&!manual&&(speed>sprintSpeed||this.sprint&&speed>=releaseSpeed);
+    this.tuck=ease(this.tuck,this.sprint&&!airborne?1:0,manual?22:9,dt);
     this.active=available&&!airborne&&!this.sprint&&this.handsFree;
     if(!available)this.amplitude=ease(this.amplitude,0,15,dt);
   }

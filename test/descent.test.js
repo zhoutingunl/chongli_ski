@@ -198,3 +198,57 @@ test('自动蹬坡越过坡顶后收完最后的蹬步，平坡下坡、手动�
   assert.ok(peak*3.6>20);assert.equal(run.autoSkating,false);
   run.speed=2;run.tick(1/90);assert.equal(run.autoSkating,false);
 });
+
+test('猫狗伴跑在自动滑行中按各自步速封顶，并提高接雪压力',()=>{
+  for(const gear of ['ski','board']){
+    const speeds=[];
+    for(const [id,limit] of [['bengal',22],['husky',25],['shiba',27],['collie',32]]){
+      const run=startRun({grade:.62,assist:true,gear});
+      run.opts.variedMoves=false;
+      run.setCompanion(id);
+      for(let i=0;i<160;i++)run.tick(.1);
+      assert.ok(Math.abs(run.speed*3.6-limit)<.06,{id,gear,speed:run.speed});
+      assert.ok(run.maxSpeed*3.6<=limit+.01);
+      assert.ok(run.companionCut>.4 && run.pressure>.25 && run.snowSink>.010,
+        {id,gear,cut:run.companionCut,pressure:run.pressure,snowSink:run.snowSink});
+      speeds.push(run.speed);
+    }
+    assert.equal(speeds[0],Math.min(...speeds));
+  }
+});
+
+test('解除自动限速后，手动滑行、起跳和无伙伴滑行不受步速限制',()=>{
+  const grade=.52;
+  const manual=startRun({grade});
+  const manualWithPet=startRun({grade});manualWithPet.setCompanion('bengal');
+  for(let i=0;i<60;i++){manual.tick(.1);manualWithPet.tick(.1);}
+  assert.deepEqual([manual.speed,manual.travel,manual.pressure],[manualWithPet.speed,manualWithPet.travel,manualWithPet.pressure]);
+
+  const glide=startRun({grade,assist:true});glide.setCompanion('bengal');
+  glide.speed=14;
+  glide.tick(1/90);
+  assert.ok(glide.speed>13.9&&glide.speed<14,'speed eases down instead of snapping');
+  assert.equal(glide.brake,0);
+  glide.tick(.8,{boost:true});
+  assert.ok(glide.speed>14,'manual acceleration overrides follow pace');
+  assert.ok(glide.beginJump());assert.ok(glide.releaseJump());
+  const startSpeed=glide.speed;
+  glide.tick(.14);
+  assert.ok(glide.airborne&&glide.speed>startSpeed-.1);
+  glide.setCompanion(null);
+  assert.equal(glide.companionPace,0);
+  assert.equal(glide.companionCut,0);
+});
+
+test('伙伴换种类后按新的步速减速，不会瞬间刹到上限',()=>{
+  const run=startRun({grade:.45,assist:true,gear:'board'});
+  run.opts.variedMoves=false;run.setCompanion('collie');
+  for(let i=0;i<110;i++)run.tick(.1);
+  assert.ok(run.speed*3.6>31.7);
+  run.setCompanion('bengal');
+  const speed=run.speed;
+  run.tick(1/90);
+  assert.ok(run.speed<speed&&run.speed>speed-.06);
+  for(let i=0;i<50;i++)run.tick(.1);
+  assert.ok(Math.abs(run.speed*3.6-22)<.04);
+});

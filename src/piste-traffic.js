@@ -37,12 +37,13 @@ export class PisteTraffic {
     if(!keepGuests){this.actors=[];this.route=null;this.nextId=1;this.nextGroup=0;}
     this.playerHit=null;this.cooldown=0;this.pass=null;this.patrol=0;this.manualTime=0;
   }
-  make(route,along,baseLane,seated=false,partnerSide=0){
+  make(route,along,baseLane,chatting=false,partnerSide=0,chatGear=null){
     const frame=route.glideFrame(along),trail=this.data.index.near(frame.x,frame.z).trail;
     if(!trail)return null;
     const half=clamp((trail.width||36)*.43,3,20);
-    const a={id:this.nextId++,route,along,baseLane:clamp(baseLane,-.8,.8),seated,partnerSide,
-      gear:seated||this.random()<.39?'board':'ski',pace:seated?0:5+this.random()*7,
+    const gear=chatGear??(this.random()<.39?'board':'ski');
+    const a={id:this.nextId++,route,along,baseLane:clamp(baseLane,-.8,.8),chatting,seated:chatting&&gear==='board',partnerSide,
+      gear,pace:chatting?0:5+this.random()*7,
       phase:this.random()*Math.PI*2,period:.50+this.random()*.36,amplitude:half*(.09+this.random()*.15),
       half,coat:Math.floor(this.random()*crowdColours.length),scale:.82+this.random()*.21,
       lane:0,reaction:null,opacity:0,age:0,checkAlong:along,avoid:0,yieldLane:0,yieldSide:0};
@@ -53,15 +54,15 @@ export class PisteTraffic {
   place(a,dt){
     const f=a.route.glideFrame(a.along),wave=Math.sin(a.phase);
     const oldX=a.x,oldZ=a.z;
-    a.lane=a.baseLane*a.half+(a.seated?a.partnerSide*1.12:a.amplitude*wave+a.avoid+a.yieldLane);
+    a.lane=a.baseLane*a.half+(a.chatting?a.partnerSide*1.12:a.amplitude*wave+a.avoid+a.yieldLane);
     a.lane=clamp(a.lane,-a.half*.94,a.half*.94);
     a.fx=f.dx;a.fz=f.dz;
     a.x=f.x-f.dz*a.lane;a.z=f.z+f.dx*a.lane;
     a.prevX=oldX??a.x;a.prevZ=oldZ??a.z;
     a.vx=dt?(a.x-a.prevX)/dt:0;a.vz=dt?(a.z-a.prevZ)/dt:0;
-    a.heading=a.seated?f.angle-a.partnerSide*1.32:
+    a.heading=a.chatting?f.angle-a.partnerSide*1.32:
       Math.abs(a.vx)+Math.abs(a.vz)>.05?Math.atan2(a.vx,-a.vz):(a.heading??f.angle);
-    a.lean=a.seated?0:-wave*.38;
+    a.lean=a.chatting?0:-wave*.38;
   }
   populate(sim){
     const r=sim.route;
@@ -71,7 +72,7 @@ export class PisteTraffic {
     const fresh=this.route!==r;this.route=r;
     // Keep people already in view on their original branch when the player changes route.
     this.actors=this.actors.filter(a=>a.along<a.route.length-4&&Math.hypot(a.x-sim.x,a.z-sim.z)<295);
-    const movers=this.actors.filter(a=>!a.seated&&!a.retire);
+    const movers=this.actors.filter(a=>!a.chatting&&!a.retire);
     for(const a of movers.slice(density.skiers))if(Math.hypot(a.x-sim.x,a.z-sim.z)>36)a.retire=true;
     for(let i=movers.length;i<density.skiers;i++){
       const behind=!fresh&&i%3===0&&sim.along>start+48;
@@ -83,13 +84,14 @@ export class PisteTraffic {
       const a=this.make(r,along,lane);
       if(a)this.actors.push(a);
     }
-    const seated=this.actors.filter(a=>a.seated&&!a.retire);
-    if(!density.chat){for(const a of seated)if(Math.hypot(a.x-sim.x,a.z-sim.z)>32)a.retire=true;}
-    else if(!seated.length&&this.nextGroup<=0){
+    const chatting=this.actors.filter(a=>a.chatting&&!a.retire);
+    if(!density.chat){for(const a of chatting)if(Math.hypot(a.x-sim.x,a.z-sim.z)>32)a.retire=true;}
+    else if(!chatting.length&&this.nextGroup<=0){
       const along=Math.max(start+7,sim.along+(fresh?49:82)+this.random()*44);
       if(along<end-8){
         const lane=(this.random()<.5?-1:1)*.52;
-        const pair=[-1,1].map(side=>this.make(r,along+.35*side,lane,true,side));
+        const skiSide=this.random()<.5?-1:1;
+        const pair=[-1,1].map(side=>this.make(r,along+.35*side,lane,true,side,side===skiSide?'ski':'board'));
         if(pair.every(Boolean))this.actors.push(...pair);
       }
       this.nextGroup=3;
@@ -110,7 +112,7 @@ export class PisteTraffic {
         if(a.reaction.age>(a.reaction.released?3.45:.69))a.reaction=null;
         else speed*=a.reaction.released?0:.24+.6*ease(a.reaction.age/.7);
       }
-      if(!a.seated){
+      if(!a.chatting){
         const before=a.along;
         a.along=Math.min(a.route.length,a.along+speed*dt);
         if(a.along-a.checkAlong>9){
@@ -120,7 +122,7 @@ export class PisteTraffic {
           a.checkAlong=a.along;
         }
         a.phase+=a.period*dt*(speed/a.pace);
-        // Other riders also leave room around a seated pair or a slower rider.
+        // Other riders also leave room around a chat group or a slower rider.
         let target=0;
         for(const o of this.actors){
           const gap=o.along-before;
@@ -214,7 +216,7 @@ export class PisteTraffic {
   contact(sim,oldX,oldZ,dt,manual){
     if(!manual||this.cooldown>0||!sim.onTrail||sim.airHeight>.90)return null;
     for(const a of this.actors){
-      if(a.opacity<.7||a.reaction||passingDistance(oldX,oldZ,sim.x,sim.z,a)>(a.seated?1.08:.88))continue;
+      if(a.opacity<.7||a.reaction||passingDistance(oldX,oldZ,sim.x,sim.z,a)>(a.chatting?1.08:.88))continue;
       const relative=Math.hypot((sim.x-oldX)/dt-a.vx,(sim.z-oldZ)/dt-a.vz);
       if(relative<1.25)continue;
       const released=relative>9&&(relative>15||this.random()<.58);

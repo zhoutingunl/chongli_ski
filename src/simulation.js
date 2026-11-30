@@ -1,11 +1,12 @@
 import {snowResponse} from './snow-terrain.js';
 import {atWanlongForecourt} from './lift-access.js';
-import {AutomaticTurns,automaticCentreGain,edgeAcceleration} from './automatic-turns.js';
+import {AutomaticTurns,automaticCentreGain,cruiseInput,edgeAcceleration} from './automatic-turns.js';
 import {RunMoves} from './run-moves.js';
 import {PisteSplits} from './piste-splits.js';
 import {pisteNames,pisteVisitKey} from './piste-progress.js';
 import {clamp, mixAngle} from './mountain.js';
 import {createSkiNavigation} from './navigation.js';
+import {avatarGear,companionAutoPace,runSpeedLimit} from './pet-config.js';
 
 const G = 9.81;
 const TAU = 2 * Math.PI;
@@ -20,7 +21,7 @@ export const physicsStep=1/90;
 
 export class Descent {
   constructor(data, opts, dimensions = null, random = Math.random) {
-    this.data = data; this.opts = opts; this.gear = opts.gear;
+    this.data = data; this.opts = opts; this.gear = avatarGear(opts);
     this.dimensions = dimensions;
     this.moves = new RunMoves(random);
     this.pisteName = pisteNames(data.trailCatalog);
@@ -29,13 +30,14 @@ export class Descent {
     this.x = this.z = this.y = this.heading = this.travelHeading = this.speed = 0;
     this.airHeight = this.steer = this.brake = this.trim = this.edge = 0;
     this.snowSink = 0; this.snowSoftness = .14; this.groundLoad = 0;
+    this.companionId=null;this.companionPace=0;this.companionCut=0;
   }
 
   start(route,keepGuests=false) {
     this.traffic?.reset(keepGuests);
     this.upperGuide=null;
     this.moves.reset();
-    this.automatic=new AutomaticTurns();this.autoSkating=false;this.straightTuck=0;this.route = route; this.mode = 'run'; this.gear = this.opts.gear;
+    this.automatic=new AutomaticTurns();this.autoSkating=false;this.straightTuck=0;this.route = route; this.mode = 'run'; this.gear = avatarGear(this.opts);
     this.junctions=this.navigation?.stationsOn(route)||[];
     this.pisteVisits=new Map();this.splits=new PisteSplits();this.continuedFrom=null;
     this.feedback={landing:0,tree:0,skier:0};
@@ -53,7 +55,8 @@ export class Descent {
     this.charge = this.jumpCooldown = this.launch = this.landing = this.impact = 0;
     this.slope = this.roll = this.steer = this.trim = this.press = this.brake = this.boost = 0;
     this.edge = this.edgeRate = this.pressure = this.skid = this.slipAngle = 0;
-    this.snowSink = this.groundLoad = 0;
+    this.snowSink = this.groundLoad = this.companionCut = 0;
+    this.setCompanionShouldered(false);
     this.turn = this.curve = this.spray = this.terrainFlex = this.push = this.stride = 0;
     this.guideLean = this.bankSwap = this.bump = this.lastGrade = this.force = 0;
     this.cutSide = 1; this.contactTime = 5; this.takeoffSpeed = this.verticalAlong = 0; this.flightCos = 1;
@@ -95,7 +98,7 @@ export class Descent {
 
   beginJump() {
     this.dismissRecovery();
-    if (this.mode !== 'run' || this.traffic?.playerHit?.released || this.airborne || this.jumpCooldown > 0 || this.charging) return false;
+    if (this.mode !== 'run' || avatarGear(this.opts)==='run' || this.traffic?.playerHit?.released || this.airborne || this.jumpCooldown > 0 || this.charging) return false;
     this.charging = true; this.charge = 0;
     return true;
   }
@@ -105,8 +108,9 @@ export class Descent {
     const charge = this.charge;
     this.cancelJump();
     if (this.mode !== 'run' || this.airborne || this.jumpCooldown > 0) return false;
+    const power=smooth(charge,0,1);
     this.moves.manualJump(this,charge);
-    return this.takeOff(1.75 + 3.0 * smooth(charge, 0, 1));
+    return this.takeOff(1.75+3.0*power);
   }
 
   takeOff(impulse) {
@@ -126,6 +130,10 @@ export class Descent {
   }
 
   get guided(){return this.opts.assist&&!this.handSteering;}
+
+  setCompanion(id){this.companionId=id;this.setCompanionShouldered(false);this.companionCut=0;}
+
+  setCompanionShouldered(shouldered){this.companionPace=companionAutoPace(this.companionId,shouldered);}
 
   freeHeading(heading){
     this.handSteering=true;this.autoSkating=false;this.neutralTime=0;this.courseCheck=0;
@@ -300,8 +308,11 @@ export class Descent {
       this.continueAtBase();
     }
     this.updateLine(input,dt);
-    this.gear = this.opts.gear;
-    const board = this.gear === 'board', assisted = this.guided, airborne = this.airborne;
+    this.gear = avatarGear(this.opts);
+    const board = this.gear === 'board', running=this.gear==='run';
+    const assisted = this.guided, airborne = this.airborne;
+    const paceLimit=assisted&&!airborne&&!running&&cruiseInput(input,this.charging)?this.companionPace:0;
+    const paceEdge=paceLimit?this.companionCut:0;
     const oldX = this.x, oldZ = this.z, oldGround = this.ground, oldDirection = this.travelHeading;
     const oldSpeed = this.speed, beforeEdge = this.edge;
     this.elapsed += dt;
@@ -319,7 +330,7 @@ export class Descent {
     const cut = Math.max(this.brake * .98, skidCommand);
     const skidTarget = airborne ? 0 : cut * (.72 + .28*smooth(oldSpeed,.25,3.7));
     this.skid = approach(this.skid, skidTarget, skidTarget > this.skid ? 5.7 : 4.2, dt);
-    const demand = clamp(this.steer + (assisted ? this.guideLean * (1 - .64*Math.abs(this.steer)) : 0) +
+    const demand = clamp(this.steer + (assisted ? this.guideLean * (1 - .64*Math.abs(this.steer)) * (1+.55*paceEdge) : 0) +
       this.cutSide * this.brake * (1-Math.abs(this.steer))*.55, -1, 1);
     const spring = airborne ? 32 : 69;
     this.edgeRate += (spring * (demand - this.edge) - (airborne ? 10.6 : 13.9)*this.edgeRate) * dt;
@@ -335,7 +346,7 @@ export class Descent {
     const gx=(this.data.height(oldX+span,oldZ)-this.data.height(oldX-span,oldZ))/(2*span);
     const gz=(this.data.height(oldX,oldZ+span)-this.data.height(oldX,oldZ-span))/(2*span);
     const grade=clamp(-(gx*fx+gz*fz),pipe?-4.5:-.85,pipe?4.5:1.18),crossGrade=gx*(-fz)+gz*fx;
-    const contact=textured&&!airborne?snowResponse(this.data.height,oldX,oldZ,fx,fz,oldSpeed,surface,this.dimensions,board):null;
+    const contact=textured&&!airborne&&!running?snowResponse(this.data.height,oldX,oldZ,fx,fz,oldSpeed,surface,this.dimensions,board):null;
     this.groundLoad=approach(this.groundLoad,clamp(contact?.load??0,-.95,2.2),13,dt);
     const theta = Math.atan(grade), normal = 1 / Math.hypot(1,gx,gz);
     const climbLink=this.route.id==='wanlong-aster-climb'&&this.trail?.id==='w1349252976';
@@ -366,6 +377,7 @@ export class Descent {
     const baseRange = Math.hypot(this.x-end[0],this.z-end[1]);
     const runout = assisted ? remaining : Math.max(0,baseRange-18);
     const powder = smooth(this.snowSoftness, .14, .92);
+    let companionDrag=0;
     if (!airborne) {
       const powderDrag=contact?.sink?Math.min(1.6,contact.sink*(2.7+.24*oldSpeed)):0;
       const bumpDrag=surface?.kind==='moguls' ? surface.strength*(.0032*oldSpeed*oldSpeed + .49*Math.max(0,this.groundLoad)) : 0;
@@ -383,7 +395,22 @@ export class Descent {
         const glide = Math.min(1.8,(cruiseFloor-oldSpeed)*1.55);
         acceleration += Math.max(0,glide-acceleration) * assistance;
       }
-      this.speed = clamp(oldSpeed + acceleration*dt,0,34.5);
+      if(paceLimit){
+        // Feed excess downhill acceleration into snow resistance. Even if the
+        // rider has just released the controls above this pace, decelerate
+        // progressively instead of dropping the speed to the target in a tick.
+        const rideLimit=Math.max(-4.4,(paceLimit-oldSpeed)*2.55);
+        companionDrag=Math.max(0,acceleration-rideLimit);
+        acceleration-=companionDrag;
+      }
+      if(running){
+        const wantsPace=oldSpeed>.42||assisted||input.boost;
+        const hardTurn=smooth(Math.abs(this.steer),.42,1);
+        const target=clamp(5.7+this.boost*5.65+2.0*grade-2.7*climb-2*hardTurn-1.7*powder,1.2,runSpeedLimit);
+        const pace=wantsPace?target:0;
+        acceleration=clamp((pace-oldSpeed)*2.1,-8.2,7.3)-this.brake*(8.8+.35*oldSpeed);
+      }
+      this.speed = clamp(oldSpeed + acceleration*dt,0,running?runSpeedLimit:34.5);
       // Ease out on the snow front before coming to rest. Free skiers can pass
       // beside this area and continue across the hill.
       if(!this.freeSnowfront&&remaining<220 && (assisted || baseRange<80)){
@@ -393,10 +420,12 @@ export class Descent {
     } else {
       this.speed = Math.max(0,oldSpeed - .0008*oldSpeed*oldSpeed*dt);
     }
+    this.companionCut=approach(this.companionCut,Math.min(1,companionDrag/(2.3+.45*oldSpeed)),10,dt);
+    const companionBite=paceLimit?this.companionCut:0;
     const planarSpeed = this.speed * (airborne ? this.flightCos : Math.cos(theta));
     const distance = planarSpeed * dt;
     const grip = clamp(1 + this.trim*.19 - this.skid*.49 - .09*powder + (contact?.load ? .13*this.groundLoad : 0),.35,1.22);
-    const radius = (board ? 12.4 : 15.8) + oldSpeed*.16;
+    const radius = (running?4.5:board?12.4:15.8) + oldSpeed*.16;
     const curvature = Math.sign(this.edge) * Math.pow(load,1.28) * grip / radius;
     if (assisted) {
       const width = clamp((this.trail?.width || 38)*.47,9,31);
@@ -477,7 +506,7 @@ export class Descent {
         }
       }
     }
-    const desiredSlip = this.cutSide*this.skid*(board ? 1.22 : 1.10) + this.edge*.036;
+    const desiredSlip = this.cutSide*this.skid*(running?.14:board?1.22:1.10) + this.edge*.036;
     this.heading = mixAngle(this.heading, this.travelHeading+desiredSlip, 1-Math.exp(-dt*(airborne?3:9.3)));
     this.slipAngle = angleBetween(this.travelHeading,this.heading);
     this.curve = approach(this.curve,clamp(angleBetween(oldDirection,this.travelHeading)/dt,-2.5,2.5),7,dt);
@@ -522,7 +551,7 @@ export class Descent {
     }
     this.moves.flight(this,dt);
     this.air = this.airborne ? clamp(this.airHeight/.72 + smooth(this.airTime,0,.14)*.22,0,1) : 0;
-    const weight = (load*.68 + Math.abs(this.curve)*this.speed/G*.43 + this.skid*.26) * smooth(this.speed,.3,7);
+    const weight = (load*.68 + Math.abs(this.curve)*this.speed/G*.43 + this.skid*.26 + companionBite*.48) * smooth(this.speed,.3,7);
     this.pressure = approach(this.pressure,this.airborne?0:clamp(weight + this.landing*.49,0,1.32),8,dt);
     const scrape = Math.abs(Math.sin(this.slipAngle)) * this.speed;
     this.spray = this.airborne ? 0 : clamp(.035 + this.pressure*.30 + scrape*.072 + this.impact*.44,0,1.4) * smooth(this.speed,.55,5);
@@ -551,9 +580,9 @@ export class Descent {
     // tips exposed on the groomer and let a loaded edge cut into the softer verge.
     const softness = smooth(this.snowSoftness, .14, .92);
     const loading = clamp(this.pressure*.65 + this.skid*.18 + this.impact*.40, 0, 1.2);
-    const depth = (.005 + .023*softness + (.012+.050*softness)*loading) *
+    const depth = (.005 + .023*softness + (.012+.050*softness)*loading + (.005+.005*softness)*companionBite) *
       (board ? .87 : 1) * (this.dimensions?.scale ?? 1);
-    const sinkTarget = this.airborne ? 0 : depth+(contact?.sink??0);
+    const sinkTarget = this.airborne||running ? 0 : depth+(contact?.sink??0);
     this.snowSink = approach(this.snowSink, sinkTarget, this.airborne ? 30 : sinkTarget>this.snowSink ? 16 : 8, dt);
     const stopped=!this.airborne&&this.speed<.65;
     const operating=input.boost||input.brake||this.charging||Math.abs(input.steer||0)>.15||Math.abs(input.trim||0)>.15;

@@ -199,12 +199,14 @@ function snowTracks(scene,data,uniforms){
     for(const lane of lanes){
       const outside=!lane||lane===p.side?1:lerp(1,.57,edging),contact=lane*p.stance*.5+p.edge*p.waist*.39*(1-.5*p.skid);
       const advance=p.length*(.325-.38*Math.max(0,p.press)+.095*Math.max(0,-p.press))+(lane?-lane*p.edge*p.length*.037:0);
-      const x=p.x-fx*advance+sx*contact,z=p.z-fz*advance+sz*contact;
+      const x=p.pawBoard ? p.traceX : p.x-fx*advance+sx*contact;
+      const z=p.pawBoard ? p.traceZ : p.z-fz*advance+sz*contact;
       const load=.57+.39*p.soft+.34*p.load+.22*p.skid;
       const lip=(.0015+.005*p.soft+outside*p.force*(.024+.066*p.soft))*p.scale+p.sink*.13;
       const widths=[-1,1].map(side=>(.010+(.026+.107*p.soft)*p.force*(side===p.side?1:lerp(1,.17,edging))+.012*p.soft)*p.scale);
       const heights=[-1,1].map(side=>lip*(side===p.side?1:lerp(1,.12,edging)));
-      const across=[-half-widths[0],-half-widths[0]*.42,-half*.69,half*.69,half+widths[1]*.42,half+widths[1]];
+      const footprint=p.pawBoard?(rolled>.16 ? .029+half*.23 : half*.56):half;
+      const across=[-footprint-widths[0],-footprint-widths[0]*.42,-footprint*.69,footprint*.69,footprint+widths[1]*.42,footprint+widths[1]];
       const levels=[0,heights[0],0,0,heights[1],0],profile=[0,.16,.32,.68,.84,1],vertices=new Float32Array(cols*6);
       for(let j=0;j<cols;j++){
         const tx=x+rx*across[j],tz=z+rz*across[j],h=levels[j],k=j*6;
@@ -232,6 +234,7 @@ function snowTracks(scene,data,uniforms){
     const steps=Math.min(22,Math.max(1,Math.round(moved/spacing)));
     for(let i=1;i<=steps;i++){
       const t=i/steps,s={...point,x:lerp(latest.x,point.x,t),z:lerp(latest.z,point.z,t),heading:mixAngle(latest.heading,point.heading,t),travel:mixAngle(latest.travel,point.travel,t)};
+      if(point.pawBoard){s.traceX=lerp(latest.traceX,point.traceX,t);s.traceZ=lerp(latest.traceZ,point.traceZ,t);}
       for(const field of ['edge','load','skid','slip','force','soft','press','stance'])s[field]=lerp(latest[field],point[field],t);
       const row=section(s);if(row.length===older.length)for(let j=0;j<row.length;j++)write(older[j],row[j]);older=row;
     }
@@ -569,7 +572,7 @@ export function makeSnowFX(scene,data,snowAir,grooveMaterial){
   return {
     snowfall,
     reset(){grooves?.reset();tracks.clear();fan.clear();particles.clear();wake.clear();hadSnow=wasAirborne=movingSnow=false;},
-    update(p,dt,weather,view,dimensions,feet){
+    update(p,dt,weather,view,dimensions,feet,boardContact){
       night.value=weather?.nightAmount??0;uniforms.haze.value=scene.fog?.density??0;
       if(weather?.dir)uniforms.keyDir.value.fromArray(weather.dir);
       const sunlight=weather?.sunAmount??0;
@@ -577,12 +580,22 @@ export function makeSnowFX(scene,data,snowAir,grooveMaterial){
       uniforms.snowSky.value=sunlight*(sunlight>.08&&view ? snowAir.sunAt(view.x,view.y+1.1,view.z,weather) : 0);
       if(weather?.sun)uniforms.sunColor.value.setHex(weather.sun);
       snowfall(dt,weather,view);
-      if(p.mode!=='run'){
+      if(p.mode!=='run'||p.gear==='run'){
         if(movingSnow){grooves?.lift();tracks.lift();fan.clear();particles.clear();wake.clear();movingSnow=false;}wasAirborne=false;return;
       }
       movingSnow=true;
       const inAir=!!p.airborne||(p.airHeight||0)>.04,impact=!inAir&&wasAirborne?(p.impact??p.landing??.45):0;
       let contact=!inAir&&(p.speed>.35||impact>.12)?snowContact(p,dimensions):null;
+      if(contact&&boardContact){
+        if(!boardContact.active)contact=null;
+        else{
+          contact.traceX=boardContact.rear.x;contact.traceZ=boardContact.rear.z;contact.pawBoard=true;
+          contact.work=boardContact;
+          contact.workingFeet=[boardContact];contact.cutResponses=[{spray:contact.force}];
+          contact.heading=Math.atan2(boardContact.forward.x,-boardContact.forward.z);
+          contact.side=boardContact.edgeRise>=0?-1:1;
+        }
+      }
       const groomed=grooves&&contact?.skis&&feet?.length===2&&p.onTrail&&(!p.snowTerrain||p.snowTerrain.kind==='groomed');
       if(groomed){
         grooves.update(feet,p,dimensions,dt);tracks.lift();

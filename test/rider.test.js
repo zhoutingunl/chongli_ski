@@ -108,3 +108,35 @@ test('成人和儿童双板极速滑行时降低重心、收杖，刹车时回�
     assert.ok(contact>-.015&&contact<.11);
   }
 });
+
+test('雪板尖机位显示雪裤和板靴的完整接合，不显示上身、雪杖或乌龟垫',()=>{
+  for(const gear of ['ski','board'])for(const gender of ['female','boy']){
+    const athlete=createRider({gear,gender});
+    const visible=name=>{
+      let node=athlete.group.getObjectByName(name);
+      if(!node)return false;
+      while(node){if(!node.visible)return false;node=node.parent;}
+      return true;
+    };
+    const state={mode:'run',speed:23,slope:21,edge:.55,curve:.07};
+    athlete.update(state,1/60,0);
+    athlete.setVisibility('tips');
+    athlete.update(state,1/60,1/60);
+    for(const side of ['Left','Right']){
+      assert.ok(visible(side+' trouser leg'),[gear,gender,side]);
+      assert.ok(visible(side+(gear==='ski'?' boot and binding':' boot')),[gear,gender,side]);
+      for(const part of ['glove','jacket sleeve','pole'])assert.equal(visible(side+' '+part),false);
+    }
+    assert.equal(visible('Snow pants'),false);
+    for(const name of ['Shell jacket','Detachable helmet','Green turtle seat cushion'])assert.equal(visible(name),false);
+    athlete.setVisibility('first');
+    assert.ok(visible('Snow pants')&&visible('Shell jacket'));
+    assert.equal(visible('Helmet and goggles'),false);
+    assert.equal(visible('Detachable helmet'),false);
+    assert.ok(visible('Left trouser leg')&&visible('Left glove'));
+    athlete.setVisibility('body');
+    assert.ok(visible('Snow pants')&&visible('Shell jacket'));
+    if(gear==='board')assert.equal(visible('Green turtle seat cushion'),gender==='boy');
+    athlete.dispose();
+  }
+});

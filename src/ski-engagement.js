@@ -73,19 +73,21 @@ export function activityTotals(activity,publicPistes){
   }
   const count=Object.values(visits).reduce((total,n)=>total+n,0);
   const pistes=Object.entries(visits).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([key,n])=>({key,count:n,share:n/count}));
-  return {metres,count,pistes};
+  return {metres,count,explored:pistes.length,pistes};
 }
 
-// Four slots previously held millisecond time trials with integer scores <= 999999.
-// Reserve the unused final unit of slot 4 for exploration. New scores sort above
-// every historical time, and the documented API preserves the submitted fraction.
-export const activityBoards={explore:4,visits:5};
-export function rankScore(tab,ridden,total,visits){
-  if(tab==='visits')return Math.min(1000000,visits);
-  return ridden&&total?999999+Math.min(1,ridden/total):0;
+// Slots 1 and 2 previously held integer time-trial scores <= 999999. The
+// platform preserves decimals, so new all-time scores sort above old ones.
+// Slots 4/5 still hold the old exploration-rate / visit-count data.
+export const activityBoards=Object.freeze({distance:1,explored:2});
+const scales={distance:1e9,explored:65536};
+export function rankScore(tab,value){
+  const limit=scales[tab],amount=Math.round(number(value));
+  return limit&&amount?999999+Math.min(limit,amount)/limit:0;
 }
 export function rankValue(tab,score){
-  if(!Number.isFinite(score)||score>1000000)return null;
-  if(tab==='visits')return score>0&&Number.isInteger(score)?score:null;
-  return score>999999?(score-999999)*100:null;
+  const limit=scales[tab];
+  if(!limit||!Number.isFinite(score)||score<=999999||score>1000000)return null;
+  const value=Math.round((score-999999)*limit);
+  return value>0&&rankScore(tab,value)===score?value:null;
 }

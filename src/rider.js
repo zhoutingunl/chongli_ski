@@ -3,6 +3,7 @@ import {collisionPose} from './piste-traffic.js';
 import {skiLoad,biteDepth,surfaceNormal,newSkiContact,edgeFraction} from './edge-contact.js';
 import {outfitFor} from './wardrobe.js';
 import {followSkiTerrain, followTurn, seatSki} from './ski-kinematics.js';
+import {powderGlide,renderedSnowSink} from './snow-terrain.js';
 
 const TAU = Math.PI * 2;
 const clamp = THREE.MathUtils.clamp;
@@ -171,13 +172,22 @@ function loft(rows, segments = 20, sculpt, capBottom = true) {
   return g;
 }
 
-function fabricRows(rows, step) {
+function fabricRows(rows, step, rounded = false) {
   const dense = [rows[0]];
   for (let i = 1; i < rows.length; i++) {
     const lo = rows[i - 1], hi = rows[i];
     const count = Math.ceil((hi[0] - lo[0]) / step);
     for (let j = 1; j <= count; j++) {
-      dense.push(Array.from({ length: Math.max(lo.length, hi.length) }, (_, k) => mix(lo[k] ?? 0, hi[k] ?? 0, j / count)));
+      const t=j/count;
+      dense.push(Array.from({ length: Math.max(lo.length, hi.length) }, (_, k) => {
+        const a=lo[k]??0,b=hi[k]??0;
+        if(!rounded||!k)return mix(a,b,t);
+        const prev=rows[i-2]??lo,next=rows[i+1]??hi,dy=hi[0]-lo[0];
+        const da=(b-(prev[k]??0))*dy/Math.max(.001,hi[0]-prev[0]);
+        const db=((next[k]??0)-a)*dy/Math.max(.001,next[0]-lo[0]);
+        // Ease the slope across the hand-sculpted sections without overshooting their bounds.
+        return clamp(mix(a,b,t*t*(3-2*t))+t*(1-t)*(da*(1-t)-db*t),Math.min(a,b),Math.max(a,b));
+      }));
     }
   }
   return dense;
@@ -327,7 +337,7 @@ function jacket(batch, m, palette, female, junior) {
       row[1]+=insulation;row[2]+=insulation;
     }
   }
-  const shell = loft(fabricRows(cut, .016), 32, p => {
+  const shell = loft(fabricRows(cut, .012, true), 42, p => {
     const back = Math.sin(p.a), side = Math.abs(Math.cos(p.a));
     const gathering = Math.max(0, 1 - Math.abs(p.y - .03) / .23);
     const ripple = Math.cos(5 * p.a + 20 * p.y + .65 * Math.sin(2 * p.a));
@@ -342,7 +352,9 @@ function jacket(batch, m, palette, female, junior) {
     p.color = p.y > acrossYoke ? palette.yoke : side > .933 && p.y > .09 && p.y < .345 ? palette.underarm : palette.coat;
     if(female && !junior && (side > .83-.12*Math.cos(p.t*Math.PI) || (p.y<.058 && side>.46)))p.color=palette.accent;
     if(junior && !female && p.y<.015+.012*side)p.color=palette.accent;
-    p.light = .97 + .035 * ripple * gathering + .017 * Math.cos(3 * p.a) + crease * 8.0;
+    const quilt=.5+.5*Math.cos(p.y*47+2.6*back+.8*Math.sin(2*p.a));
+    p.light = .97 + .040 * ripple * gathering + .027 * Math.cos(3 * p.a) + crease * 8.0;
+    p.light += .022*quilt*(.4+.6*gathering)-.026*(1-quilt)**4;
     if (junior && p.y>.015 && p.y<.336) {
       const chamber=.5+.5*Math.cos((p.y+.013*back+.018*side)*75);
       p.x+=.006*chamber*Math.cos(p.a);p.z+=.006*chamber*back;
@@ -400,31 +412,58 @@ function jacket(batch, m, palette, female, junior) {
   }
   seam([[0, .016], [.002, .086], [.001, .190], [0, .297], [.001, .398], [0, .453]],
     false, palette.dark, .0039);
+  for(let i=0;i<19;i++){
+    const y=.045+i*.020;
+    const at=onShell(i%2?.0025:-.0025,y,false,.0037);
+    block(batch,m.cloth,i%3?palette.stitch:palette.lining,at,[.0048,.0025,.0021]);
+  }
   seam([[-.067, .340], [-.079, .285], [-.091, .233]], false, palette.underarm, .0032);
   block(batch, m.alloy, '#929088', onShell(-.069, .33, false, .0055), [.007, .014, .004], [0, 0, -.2]);
   cord(batch, m.hard, palette.dark, [[0, .445, -.079], [0, .480, -.084], [0, .515, -.076]], .0032);
   block(batch, m.alloy, '#928b78', [.003, .494, -.085], [.008, .013, .004]);
-  if(junior && !female) {
-    const pack='#283246',webbing='#303947';
-    batch.add(loft([[.040,.039,.021,.134],[.055,.082,.049,.151],[.094,.103,.059,.157],
-      [.177,.112,.066,.151],[.251,.107,.063,.148],[.310,.095,.052,.145],[.352,.069,.035,.134],[.369,.042,.021,.132]],24),m.cloth,pack);
-    for(const s of [-1,1]){
-      seam([[s*.140,.429],[s*.148,.376],[s*.134,.299],[s*.120,.235],[s*.132,.161]],false,webbing,.010);
-      cord(batch,m.cloth,webbing,[onShell(s*.140,.429,false,.005),[s*.142,.449,-.064],
-        [s*.145,.459,.007],[s*.142,.445,.061],[s*.115,.406,.111],[s*.069,.350,.151]],.0098);
-      cord(batch,m.cloth,webbing,[onShell(s*.132,.161,false,.004),[s*.175,.128,-.063],
-        [s*.187,.100,.008],[s*.165,.078,.086],[s*.079,.063,.151]],.0067);
-      cord(batch,m.cloth,'#91a3a0',[[s*.060,.307,.183],[s*.088,.248,.189],[s*.086,.147,.198],[s*.059,.092,.206]],.0028);
-    }
-    cord(batch,m.cloth,'#e8e5dc',[[-.067,.174,.212],[-.037,.196,.216],[-.021,.185,.217],[.004,.225,.213],[.053,.181,.215],[.068,.173,.211]],.0048);
-    cord(batch,m.cloth,'#afb6be',[[.004,.224,.214],[.009,.200,.218],[.021,.204,.216]],.0026);
-  } else if(!junior) {
+  if(!junior) {
     for(const side of [-1,1]){
       const w=side*shoulder, bandColor=female?'#fff8ee':palette.accent;
       for(const y of [.336,.361])seam([[w*.195,y+.008],[w*.170,y+.005],[w*.137,y]],true,bandColor,.0058);
       seam([[w*.162,.244],[w*.153,.190],[w*.147,.115],[w*.153,.048],[w*.164,.001]],true,bandColor,female?.0052:.0038);
     }
   }
+}
+
+// Hip-mounted like the real cushion. The padded rim reaches below the seat
+// crease independently of the cloth flippers, including in a deep carve.
+function turtlePad(batch, m) {
+  const plum='#315434',shell='#39733c',rim='#a7cf7b',leaf='#a5ba48',belt='#285443';
+  const cy=.047,cz=.162,rx=.229,ry=.262,rz=.083;
+  const back=(x,y)=>{
+    const r2=(x/rx)**2+((y-cy)/ry)**2;
+    return [x,y,cz+rz*Math.sqrt(Math.max(0,1-r2))+.0015];
+  };
+  band(batch,m.cloth,belt,.027,.186,.145,.014,.026);
+  block(batch,m.hard,'#364a37',[-.096,.027,-.116],[.034,.034,.013],[0,-.33,0]);
+  ellipsoid(batch,m.cloth,plum,[0,cy-.011,.146],[rx*.96,ry,.075],null,28);
+  ellipsoid(batch,m.cloth,shell,[0,cy,cz],[rx,ry,rz],null,36);
+  const piping=Array.from({length:33},(_,i)=>{
+    const a=i*Math.PI/16;
+    return back(rx*.942*Math.cos(a),cy+ry*.942*Math.sin(a));
+  });
+  cord(batch,m.cloth,rim,piping,.0155,8);
+  const panels=Array.from({length:6},(_,i)=>{
+    const a=(i+.5)*Math.PI/3;
+    return [rx*.49*Math.cos(a),cy+ry*.52*Math.sin(a)];
+  });
+  for(let i=0;i<6;i++){
+    const [x,y]=panels[i],[nx,ny]=panels[(i+1)%6];
+    cord(batch,m.cloth,rim,[back(x,y),back((x+nx)*.50,(y+ny)*.5),back(nx,ny)],.0039);
+    cord(batch,m.cloth,rim,[back(x,y),back(x*1.39,cy+(y-cy)*1.38),back(x*1.83,cy+(y-cy)*1.72)],.0037);
+  }
+  ellipsoid(batch,m.cloth,leaf,[0,.307,.181],[.057,.066,.042],[.12,0,0],20);
+  for(const sign of [-1,1]){
+    ellipsoid(batch,m.hard,'#252a1c',[sign*.021,.324,.218],[.006,.009,.004],[0,sign*.23,0],12);
+    ellipsoid(batch,m.cloth,'#819f4c',[sign*.193,.066,.158],[.059,.029,.033],[0,0,sign*.33],18);
+    ellipsoid(batch,m.cloth,leaf,[sign*.127,-.193,.154],[.053,.067,.037],[0,0,sign*.45],18);
+  }
+  ellipsoid(batch,m.cloth,leaf,[0,-.226,.160],[.022,.041,.025],[-.30,0,0],14);
 }
 
 function pelvisShape(batch, m, p, female) {
@@ -522,7 +561,34 @@ function fitJacket(part) {
     joints.forEach((joint,i)=>{joint.position.copy(rest[i]);joint.quaternion.identity();});
     for(const skin of skins)skin.morphTargetInfluences.fill(0);
   }
-  return {pose,socket,restPose};
+  // Resolve a shoulder patch against the actual bind mesh once. Interpolating
+  // the same skinned triangle every frame keeps the pad on the coat in a carve.
+  const shell=skins[0],coords=shell.geometry.attributes.position,indices=shell.geometry.index;
+  const ray=new THREE.Ray(),hit=v3(),abc=[v3(),v3(),v3()],weights=v3(),worldToRider=new THREE.Matrix4();
+  const triangle=new THREE.Triangle(...abc);
+  function support(x,z){
+    let best=-Infinity,patch=null;
+    ray.origin.set(x,1,z);ray.direction.set(0,-1,0);
+    for(let i=0;i<indices.count;i+=3){
+      const a=indices.getX(i),b=indices.getX(i+1),c=indices.getX(i+2);
+      abc[0].fromBufferAttribute(coords,a);abc[1].fromBufferAttribute(coords,b);abc[2].fromBufferAttribute(coords,c);
+      if(ray.intersectTriangle(...abc,true,hit)&&hit.y>best){
+        best=hit.y;triangle.getBarycoord(hit,weights);
+        patch={index:[a,b,c],weights:weights.toArray(),height:best};
+      }
+    }
+    return patch;
+  }
+  function prepareSupport(root){
+    part.updateWorldMatrix(true,false);part.updateMatrixWorld(true);
+    worldToRider.copy(root.matrixWorld).invert();
+  }
+  function supported(patch,out){
+    out.set(0,0,0);
+    for(let i=0;i<3;i++)out.addScaledVector(shell.getVertexPosition(patch.index[i],hit),patch.weights[i]);
+    return out.applyMatrix4(shell.matrixWorld).applyMatrix4(worldToRider);
+  }
+  return {pose,socket,restPose,support,prepareSupport,supported};
 }
 
 function fitSeat(part,width) {
@@ -558,7 +624,7 @@ function legGarment(batch, m, p, side, l1, l2) {
     [-.182, .104, .111, .014], [-.131, .103, .105, .013], [-.089, .092, .093, .011],
     [-.058, .081, .085, .011], [-.021, .064, .072, .009], [.011, .052, .059, .008], [.027, .039, .050, .008]
   ].sort((a, b) => a[0] - b[0]);
-  const pant = loft(fabricRows(rows, .015), 26, pt => {
+  const pant = loft(fabricRows(rows, .014, true), 30, pt => {
     const y = pt.y, a = pt.a;
     const knee = Math.exp(-((y - k - .024) ** 2) / .008);
     const cuff = Math.exp(-((y + all - .008) ** 2) / .016);
@@ -598,7 +664,7 @@ function armGarment(batch, m, p, side, l1, l2) {
     [-.041, .075, .082, -.001], [-.010, .073, .079, -.001], [.016, .064, .071, .001],
     [.035, .052, .058, .001], [.050, .030, .034, .002]
   ].sort((a, b) => a[0] - b[0]);
-  batch.add(loft(fabricRows(rows, .016), 22, pt => {
+  batch.add(loft(fabricRows(rows, .014, true), 28, pt => {
     const y = pt.y, a = pt.a, elbow = Math.exp(-((y - e) ** 2) / .009), cuff = Math.exp(-((y + all - .034) ** 2) / .004);
     const wave = Math.sin(3 * a + 19 * y + side * .4);
     const compressed = .58 + .42 * Math.sin(a);
@@ -672,10 +738,12 @@ function glove(batch, m, p, side) {
 
 function buildFace(batch,m,p,female,junior) {
   const skin=colorOf(junior?'#e5ae87':female?'#d7a085':'#c18d70'),hair=junior?'#43332e':female?'#422b28':'#322e2c';
-  batch.add(loft([[.001,.049,.050,.010],[.046,.054,.057,.003],[.069,.053,.069,-.012],
+  batch.add(loft(fabricRows([[.001,.049,.050,.010],[.046,.054,.057,.003],[.069,.053,.069,-.012],
     [.083,.060,.081,-.018],[.103,.074,.090,-.011],[.137,.082,.097,-.004],[.161,.086,.099,0],
-    [.196,.082,.093,.007],[.223,.068,.079,.010],[.247,.022,.030,.012]],28,pt=>{
-    pt.color=skin;
+    [.196,.082,.093,.007],[.223,.068,.079,.010],[.247,.022,.030,.012]],.010,true),40,pt=>{
+    const cheek=Math.exp(-((Math.abs(pt.x)-.051)**2/.00068+(pt.y-.122)**2/.00047))*Math.max(0,-Math.sin(pt.a));
+    pt.color=wash(skin,'#bc7262',cheek*(junior?.31:.19));
+    pt.light=1+.04*Math.max(0,-Math.sin(pt.a));
     if(!junior && !female && pt.y<.10 && pt.y>.065)pt.light=.86;
   }),m.cloth);
   for(const side of [-1,1]){
@@ -727,15 +795,17 @@ function buildHelmet(batch,m,p,female,junior){
     pt.y += (1 - pt.t) ** 1.7 * (f * .043 - (1 - f) * .017);
     pt.z -= f * Math.max(0, 1 - pt.t * 3.5) * .012;
     const sidePanel = Math.abs(Math.cos(pt.a)) > .70 && pt.t < .61;
-    pt.color = sidePanel ? outer : matte;
+    const panel=THREE.MathUtils.smoothstep(Math.abs(Math.cos(pt.a)),.665,.735)*
+      (1-THREE.MathUtils.smoothstep(pt.t,.57,.65));
+    pt.color = sidePanel||panel>.001 ? wash(matte,outer,panel) : matte;
     if(junior && !female && Math.abs(pt.x)<.025 && pt.y>.185)pt.color=p.silver;
   };
-  batch.add(loft([
+  batch.add(loft(fabricRows([
     [.123, .081, .103, .017], [.129, .100, .119, .014], [.139, .106, .126, .014],
     [.153, .110, .130, .013], [.174, .111, .131, .013], [.202, .109, .129, .014],
     [.228, .104, .122, .015], [.251, .094, .111, .017], [.273, .076, .092, .017],
     [.290, .052, .064, .018], [.300, .027, .034, .018], [.303, .004, .006, .018]
-  ], 32, helmetShape), m.hard);
+  ],.009,true), 44, helmetShape), m.hard);
   for (const s of [-1, 1]) {
     ellipsoid(batch, m.hard, '#20272a', [s * .043, .2817, .027], [.009, .003, .038], [-.12, 0, -s * .54], 12);
     ellipsoid(batch, m.hard, '#242a2b', [s * .041, .2624, -.044], [.008, .003, .024], [.66, 0, -s * .44], 12);
@@ -777,7 +847,13 @@ function buildHelmet(batch,m,p,female,junior){
     return [x, y, z];
   };
   batch.add(surface(34, 6, (u, v) => shield(u, v, true)), m.hard, '#242c2e');
-  batch.add(surface(36, 8, (u, v) => shield(u, v, false)), m.lens, '#ffffff');
+  batch.add(surface(46, 10, (u, v) => shield(u, v, false)), m.lens, '#ffffff');
+  const topBead=[];
+  for(let i=0;i<=16;i++){
+    const point=shield(.035+.93*i/16,1,true);
+    point[2]-=.0055;topBead.push(point);
+  }
+  cord(batch,m.hard,'#566269',topBead,.0014,4);
   for (const s of [-1, 1]) {
     cord(batch, m.hard, '#343b3a', [
       [s * .096, .178, -.067], [s * .106, .172, -.047], [s * .110, .158, -.023]
@@ -1100,6 +1176,7 @@ export function createRider(options = {}) {
   // one bind space, including when the world rotates or repositions a child.
   const rig = junior ? child(group,'Junior rig') : group;
   const pelvis = makePart(rig, 'Snow pants', b => pelvisShape(b, m, palette, female));
+  const turtle=board&&options.gender==='boy'?makePart(pelvis,'Green turtle seat cushion',b=>turtlePad(b,m)):null;
   const torso = makePart(rig, 'Shell jacket', b => jacket(b, m, palette, female || girl, junior));
   const spine = fitJacket(torso);
   const head=makePart(torso,'Helmet and goggles',b=>buildFace(b,m,palette,female||girl,junior));
@@ -1716,7 +1793,7 @@ export function createRider(options = {}) {
     for(const foot of skiFeet)foot.active=false;
     const onRelief=state.snowTerrain?.kind&&state.snowTerrain.kind!=='groomed';
     if ((!board || junior || onRelief) && snow.available) {
-      snowSink=state.snowSink || 0;
+      snowSink=renderedSnowSink(state,dimensions);
       rig.updateWorldMatrix(true,false);
       const m=rig.matrixWorld.elements;
       // Also allow standalone pose previews, whose model origin can differ
@@ -1821,7 +1898,8 @@ export function createRider(options = {}) {
     const press = drive ? (state.press ?? Math.sign(trim)*THREE.MathUtils.smoothstep(Math.abs(trim),.57,.98)) : 0;
     const pressPitch = -press*(board ? .150 : .064)+(board?balanceMove*.21:0);
     const contactLift = Math.abs(Math.sin(pressPitch))*(board ? .62 : .65)*deckLength;
-    const boardPitch = air*(-.13 + (state.upSpeed<0 ? .19:0)) - trim*.010 + pressPitch + launch*.083;
+    const powderPitch=(inFlight?0:powderGlide(state))*(board?.034:.025)*(1-.64*clamp(pressure,0,1));
+    const boardPitch = powderPitch + air*(-.13 + (state.upSpeed<0 ? .19:0)) - trim*.010 + pressPitch + launch*.083;
     const boardLift = inFlight ? air*(.112-.071*impactSoon) : 0;
     const noseLoad=clamp(Math.max(0,trim)*.88+pressure*.24+land*.18,0,1);
     const tailLoad=clamp(Math.max(0,-trim)*.85+charge*.28+(board?balanceMove*.74:0),0,1);
@@ -2047,8 +2125,8 @@ export function createRider(options = {}) {
     }
     if (visibility==='body' || junior) {
       outsideMotion(state,dt,snapPose,drive,moving,steep,push,attack,release,impactSoon,lean,angulation);
-      seatPose(limbs);
     }
+    if(visibility!=='tips'||junior)seatPose(limbs);
     if(hair){
       hair.rotation.set(-.042*moving-.035*air,.045*edge+.012*moving*Math.sin(time*3.4),.08*edge);
     }
@@ -2057,6 +2135,9 @@ export function createRider(options = {}) {
   }
 
   const decks = [...new Set(limbs.map(limb => limb.plank))];
+  // Boots inherit their board's visibility. Trousers are a separate
+  // skinned branch and must be shown too in the low, downward POV.
+  const tipsParts=new Set([...decks,...limbs.map(limb=>limb.thigh.parent)]);
   const noseWeights = decks.map(plank => plank.children[0].morphTargetInfluences);
   // Move only the loose deck and its bindings. The boot stays in the leg IK.
   const hardware=decks.map(plank=>{
@@ -2098,9 +2179,12 @@ export function createRider(options = {}) {
       if(next==='body')head.scale.set(1.42,1.38,1.37);else head.scale.set(1.31,1.27,1.29);
     }
     for (const part of rig.children) {
-      part.visible = next === 'body' || decks.includes(part) ||
-        (next === 'first' && part !== torso && part !== pelvis);
+      part.visible = next!=='tips'||tipsParts.has(part);
     }
+    // The eye is inside the head, but the jacket and seat still connect the
+    // sleeves and trousers when the wearer turns or looks directly down.
+    head.visible=next==='body';
+    if(turtle)turtle.visible=next==='body';
     outsidePose.ready=false;
     if (next!=='body') spine.restPose();
     if (lastState) {redraw=true;update(lastState,0,posed.t);}
@@ -2108,9 +2192,45 @@ export function createRider(options = {}) {
 
   // Optical centre between the lenses, with all neck and torso articulation applied.
   // Both camera anchors are returned in rider-group coordinates (metres).
-  function eyePosition(out = v3()) {
-    return out.set(0,.153,-.113).multiply(head.scale).applyQuaternion(head.quaternion).add(head.position)
+  function eyePosition(out = v3(),lensDepth=-.113) {
+    return out.set(0,.153,lensDepth).multiply(head.scale).applyQuaternion(head.quaternion).add(head.position)
       .applyQuaternion(torso.quaternion).add(torso.position).multiplyScalar(size);
+  }
+
+  const shoulderPatches=new Map();
+  // Find a seat well inside the shoulder silhouette. The front and rear
+  // pads sit along the shoulder ridge, not out beyond a child's sleeve.
+  function mountPoints(side,points){
+    const index=side<0?4:5;
+    const onJacket=(out,x,y,z)=>spine.socket(out.set(x,y,z),index)
+      .applyQuaternion(torso.quaternion).add(torso.position).multiplyScalar(size);
+    const centre=junior?.171:female?.172:.187;
+    let patches=shoulderPatches.get(side);
+    if(!patches){
+      patches=Array.from({length:4},(_,i)=>{
+        const inside=(i%2===0)===(side>0);
+        const x=centre+(inside?-.027:.012),z=i<2?-.064:.078;
+        for(const setback of [0,.009,.018,.028,.042]){
+          const patch=spine.support(side*(x-setback),z);
+          if(patch?.height>=.398)return patch;
+        }
+        return spine.support(side*(centre-.048),z*.88);
+      });
+      shoulderPatches.set(side,patches);
+    }
+    points.supportMask=patches.reduce((mask,patch,i)=>patch?mask|(1<<i):mask,0);
+    spine.prepareSupport(group);
+    for(let i=0;i<4;i++){
+      const front=i<2,inside=(i%2===0)===(side>0);
+      if(patches[i])spine.supported(patches[i],points.top[i]);
+      else onJacket(points.top[i],side*centre,.429,front?-.054:.076);
+      onJacket(points.sleeve[i],side*(centre+(inside?.061:.077)),
+        front?.360+(inside?.019:0):.186+(inside?.024:0),front?-.055:.074);
+    }
+    points.anchor.copy(points.top[0]).add(points.top[1]).add(points.top[2]).add(points.top[3]).multiplyScalar(.25);
+    onJacket(points.grip,side*(centre+.125),.205,.014);
+    onJacket(points.up,side*centre,.543,.007);
+    points.ahead.lerpVectors(points.top[0],points.top[1],.5);
   }
 
   function shadowPose(out) {
@@ -2157,5 +2277,5 @@ export function createRider(options = {}) {
 
   if (junior) rig.scale.setScalar(size);
   update();
-  return { group, dimensions, skiFeet, update, setVisibility, eyePosition, tipPosition, shadowPose, dispose };
+  return { group, dimensions, skiFeet, update, setVisibility, eyePosition, mountPoints, tipPosition, shadowPose, dispose };
 }

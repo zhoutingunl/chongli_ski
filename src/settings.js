@@ -1,5 +1,6 @@
 import {glyph} from './icons.js';
 import {timeOptions,weatherOptions} from './environment.js';
+import {artScenes} from './scenery.js';
 import {tracks} from './music.js';
 import {t,label} from './language.js';
 import {isMiniTool,motionSupported} from './platform.js';
@@ -17,8 +18,19 @@ const icons={auto:'auto',day:'sun',noon:'noon',evening:'evening',sunset:'dusk',t
 function optionTiles(kind,list,value){
   return '<div class="climate-grid climate-'+kind+'">'+list.map(o=>'<button class="climate-tile" data-choice="'+kind+'" data-value="'+o.id+'" aria-pressed="'+(value===o.id)+'">'+glyph(icons[o.id],27)+'<span>'+label(o.label)+'</span></button>').join('')+'</div>';
 }
-export function environmentPanel(prefs){
-  return heading('TIME','时段')+optionTiles('time',timeOptions,prefs.time)+'<h3 class="panel-kicker weather-title">'+t('WEATHER · 天气','WEATHER')+'</h3>'+optionTiles('weather',weatherOptions,prefs.weather)+'<p class="panel-foot">'+t('抵达索道上站进入下一自动时段，滑行每满两分钟也会顺序切换。每两分钟有四阵 8–12 秒的雪，合计 80 秒晴、40 秒雪。双自动下，黎明、傍晚和日落可能遇到粉金霞光。','Auto time advances on arrival at an upper lift station and after every two minutes of skiing. Four 8–12 second showers share each cycle with 80 clear seconds. With both settings on Auto, rose alpenglow can appear at dawn, late afternoon or sunset.')+'</p>';
+export function environmentPanel(prefs,in3d=true,sceneId=null){
+  const current=artScenes.find(s=>s.id===sceneId);
+  const options=[['auto',t('自动','Auto')],...artScenes.map(s=>[s.id,t(s.name,s.en)])];
+  const styles=in3d?'<section class="art-environment" aria-label="'+t('艺术画境','Art styles')+'">'+
+    row(t('艺术画境','Art styles'),seg('artEnabled',[['off','关闭'],['on','开启']],prefs.artEnabled?'on':'off'),
+      t('自动会立即选景，每滑行约 22–32 秒换一幕。','Auto picks a style immediately and changes it every 22–32 seconds of skiing.'))+
+    (prefs.artEnabled?'<div class="art-options" role="group" aria-label="'+t('选择画境','Choose art style')+'">'+
+      options.map(([id,name])=>choice('artScene',id,name,prefs.artScene)).join('')+'</div>'+
+      (current?'<p class="panel-foot art-current">'+t('当前画境 · ','Current style · ')+t(current.name,current.en)+'</p>':''):'')+'</section>':'';
+  return heading('ENVIRONMENT','环境',label('环境'))+
+    '<h3 class="panel-kicker">'+t('时段','Time')+'</h3>'+optionTiles('time',timeOptions,prefs.time)+
+    '<h3 class="panel-kicker weather-title">'+t('天气','Weather')+'</h3>'+optionTiles('weather',weatherOptions,prefs.weather)+
+    '<p class="panel-foot">'+t('时段或天气设为自动时，可能遇到符合当下光雪的云海、霞光、日晕等自然景象。','With time or weather on Auto, cloud seas, alpenglow, halos and other phenomena may appear in matching conditions.')+'</p>'+styles;
 }
 function pill(action,txt,active=false){
   return '<button class="setting-pill" data-act="'+action+'" aria-pressed="'+active+'">'+txt+'</button>';
@@ -30,7 +42,7 @@ export function settingsPanel(prefs,song,sources){
   }).join('');
   return heading('SETTINGS','设置')+'<div class="settings-tools">'+
     pill('sound',t('声音 '+(prefs.sound?'开':'关'),'Sound '+(prefs.sound?'on':'off')),prefs.sound)+
-    button('language',t('English','中文'),'setting-pill')+button('quality',t('画质 ','Quality · ')+label({auto:'自动',lite:'流畅',high:'精细'}[prefs.quality]),'setting-pill')+button('environment',label('环境'),'setting-pill')+'</div>'+
+    button('language',t('English','中文'),'setting-pill')+button('quality',t('画质 ','Quality · ')+label({auto:'自动',lite:'流畅',high:'精细'}[prefs.quality]),'setting-pill')+button('environment',label('环境'),'setting-pill')+button('companion',label('伴滑'),'setting-pill')+'</div>'+
     '<div class="music-head"><span>'+t('背景音乐','Background music')+'</span><div>'+pill('follow-music',t('随环境切换','Follow environment'),prefs.followMusic)+pill('music',t('音乐 '+(prefs.music?'开':'关'),'Music '+(prefs.music?'on':'off')),prefs.music)+'</div></div><div class="track-grid">'+musicGrid+'</div>'+
     '<div class="music-mix"><div><p id="now-playing">'+(prefs.music?t('正在播放 · ','Playing · '):t('已静音 · ','Muted · '))+t(song.name,song.en)+' / '+song.bpm+' BPM</p><small>'+t('点选曲目固定播放，或随环境切换。','Pick a track to keep it, or follow the environment.')+'</small></div><label for="music-volume">'+t('音乐音量','Music volume')+' <input id="music-volume" type="range" min="0" max="100" value="'+prefs.volume+'"> <output id="volume-readout">'+prefs.volume+'%</output></label></div>'+
     '<details class="settings-detail"><summary>'+t('滑行设置','Riding options')+'</summary>'+row(t('循线辅助','Trail assist'),seg('assist',[['on','开启'],['off','关闭']],prefs.assist?'on':'off'),t('松手约 3 秒后沿雪道自动回转，手动操作可随时接管。','Release the controls for about 3 seconds to link turns along the piste. Steer any time to take over.'))+

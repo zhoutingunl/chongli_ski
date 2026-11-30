@@ -4,11 +4,15 @@ import {copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile} from
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
+import {companionIds} from '../src/pet-config.js';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const {version}=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
 const output=path.resolve(process.argv[2]||path.join(root,'../小红书素材/山脊之间-小红书小工具-'+version+'.zip'));
 const audit=path.join(root,'../.codex/minitool-zip-builder/scripts/audit_artifact.py');
+// For code-only releases, an already validated ZIP can supply the exact
+// same staged images, terrain and companion rigs without another transcode.
+const reuseAssets=process.argv[3]?path.resolve(process.argv[3]):null;
 await mkdir(path.dirname(output),{recursive:true});
 const stage=await mkdtemp(path.join(path.dirname(output),'.ridgeline-xhs-'));
 const zip=stage+'.zip';
@@ -17,21 +21,23 @@ const platforms={
   name:'xiaohongshu-platform',
   setup(b){
     b.onResolve({filter:/^\.\/platform\.js$/},()=>({path:path.join(root,'src/xhs/platform.js')}));
+    b.onResolve({filter:/^\.\/companion-asset\.js$/},()=>({path:path.join(root,'src/xhs/companion-asset.js')}));
     b.onResolve({filter:/^\.\/world\.js$/},()=>({path:'world',namespace:'deferred-scene'}));
     b.onLoad({filter:/^world$/,namespace:'deferred-scene'},()=>({
       loader:'js',
       contents:
         "let loading;\n"+
-        "export async function createWorld(...args){\n"+
+        "async function loadWorld(){\n"+
         "  if(!loading) loading=new Promise((resolve,reject)=>{\n"+
         "    const script=document.createElement('script');\n"+
         "    const timer=setTimeout(()=>{script.remove();reject(new Error('场景脚本读取超时'));},12000);\n"+
-        "    function finish(ok){clearTimeout(timer);script.remove();if(ok&&window.Ridgeline3D)resolve();else reject(new Error('场景脚本读取失败'));}\n"+
+        "    function finish(ok){clearTimeout(timer);script.remove();if(ok&&window.Ridgeline3D)resolve(window.Ridgeline3D);else reject(new Error('场景脚本读取失败'));}\n"+
         "    script.onload=()=>finish(true);script.onerror=()=>finish(false);script.src='./world.js';document.head.append(script);\n"+
         "  }).catch(error=>{loading=null;throw error;});\n"+
-        "  await loading;\n"+
-        "  return window.Ridgeline3D.createWorld(...args);\n"+
-        "}"
+        "  return loading;\n"+
+        "}\n"+
+        "export async function createWorld(...args){return (await loadWorld()).createWorld(...args);}\n"+
+        "export async function createPortraitRenderer(){return (await loadWorld()).createPortraitRenderer();}"
     }));
   }
 };
@@ -105,6 +111,12 @@ function adaptStyle(base,extra){
 }
 
 try{
+  if(reuseAssets){
+    execFileSync('unzip',['-q',reuseAssets,'-d',stage],{stdio:'inherit'});
+    const petDir=path.join(stage,'assets/pets');
+    await Promise.all((await readdir(petDir)).filter(id=>!companionIds.includes(id)).map(id=>rm(path.join(petDir,id),{recursive:true,force:true})));
+    await Promise.all(companionIds.map(id=>readFile(path.join(petDir,id,'rig.js'))));
+  }
   let html=(await source('index.html'))
     .replace(/^.*(?:rel="canonical"|property="og:image").*\n/gm,'')
     .replace(/<button[^>]+data-act="fullscreen"[^>]*><\/button>/,'')
@@ -123,6 +135,7 @@ try{
   await Promise.all([
     build({...common,entryPoints:['src/main.js'],outfile:path.join(stage,'app.js'),banner:{js:compatibility}}),
     build({...common,entryPoints:['src/world.js'],outfile:path.join(stage,'world.js'),globalName:'Ridgeline3D'}),
+    ...(!reuseAssets ? [
     ...(await readdir(path.join(root,'public'))).filter(file=>/^chongli-(grove|paint)-[\w-]+\.webp$/.test(file)).map(file=>copyFile(path.join(root,'public',file),path.join(stage,file))),
     copyFile(path.join(root,'public/favicon.svg'),path.join(stage,'favicon.svg')),
     ...['art','geo','resort'].map(async folder=>{
@@ -147,10 +160,14 @@ try{
         }else await copyFile(path.join(from,name),path.join(to,name));
       }
     })
+    ] : [])
   ]);
-  execFileSync('python3',[path.join(root,'scripts/optimize-xhs-assets.py'),stage],{stdio:'inherit'});
+  if(!reuseAssets){
+    execFileSync('python3',[path.join(root,'scripts/pack-xhs-companions.py'),path.join(root,'public/assets/pets'),path.join(stage,'assets/pets'),...companionIds],{stdio:'inherit'});
+    execFileSync('python3',[path.join(root,'scripts/optimize-xhs-assets.py'),stage],{stdio:'inherit'});
+  }
   execFileSync('python3',[audit,stage],{stdio:'inherit'});
-  execFileSync('zip',['-q','-r','-X',zip,'.'],{cwd:stage,stdio:'inherit'});
+  execFileSync('zip',['-q','-9','-r','-X',zip,'.'],{cwd:stage,stdio:'inherit'});
   execFileSync('python3',[audit,zip],{stdio:'inherit'});
   execFileSync('unzip',['-tq',zip],{stdio:'inherit'});
   await rename(zip,output);

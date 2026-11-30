@@ -112,7 +112,7 @@ function scheduledSnow(period,phase) {
 export function createMountainClimate(random=Math.random) {
   const stages=Object.keys(hourAt);
   const drawStage=()=>Math.min(stages.length-1,Math.floor(random()*stages.length));
-  let elapsed=0,weatherAge=0,stageAge=0,startStage=drawStage();
+  let elapsed=0,weatherAge=0,stageAge=0,startStage=drawStage(),visitId=0;
   let previousTime,previousWeather,result,weatherSlot=-1,weatherPlan;
   const stageIndex=()=>startStage+Math.floor(stageAge/AUTO_STAGE_SECONDS);
   let arrival=null;
@@ -146,7 +146,7 @@ export function createMountainClimate(random=Math.random) {
   }
   return {
     startVisit(){
-      startStage=drawStage();stageAge=weatherAge=0;
+      visitId++;startStage=drawStage();stageAge=weatherAge=0;
       arrival=null;skyChoices.clear();weatherSlot=-1;result=null;
     },
     arriveUpperStation(timeMode){
@@ -186,6 +186,9 @@ export function createMountainClimate(random=Math.random) {
       }
       previousTime=timeMode;previousWeather=weatherMode;
       const base=calculate(hour,stage,aurora,resolvedWeather,snow,elapsed);
+      base.visitId=visitId;
+      base.skiSeconds=weatherAge;
+      base.stageKey=automatic?'auto:'+stageIndex():timeMode+':'+Math.floor(weatherAge/AUTO_STAGE_SECONDS);
       return result=automatic && weatherMode==='auto'?roseAlpenglow(base,rose):base;
     }
   };

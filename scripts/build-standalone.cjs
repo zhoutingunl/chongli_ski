@@ -3,7 +3,8 @@ const path=require('node:path');
 const project=process.cwd();
 const esbuild=require('node:module').createRequire(path.join(project,'package.json'))('esbuild');
 const [outDir,stamp,mode]=process.argv.slice(2);
-if(!outDir||!/^\d{8}_\d{6}$/.test(stamp)||mode&&mode!=='--stream-art')throw Error('Expected output directory, YYYYMMDD_HHMMSS and optional --stream-art');
+if(!outDir||!/^\d{8}_\d{6}$/.test(stamp)||mode&&mode!=='--stream-art')
+  throw Error('Expected output directory, YYYYMMDD_HHMMSS and optional --stream-art');
 fs.mkdirSync(outDir,{recursive:true});
 const read=p=>fs.readFileSync(path.join(project,p),'utf8');
 const outName='chongli-ridgeline_'+stamp+'.html';
@@ -29,12 +30,15 @@ const singleFileAssets={
  setup(build){
    build.onResolve({filter:/^ridge-asset-library$/},()=>({path:'assets',namespace:'embedded'}));
    build.onLoad({filter:/.*/,namespace:'embedded'},()=>({contents:helper,loader:'js'}));
-   build.onLoad({filter:/\/src\/(main|platform|landscape|resort)\.js$/},args=>{
+   build.onLoad({filter:/\/src\/(main|platform|landscape|resort|companion-asset)\.js$/},args=>{
      const name=path.basename(args.path);let code=fs.readFileSync(args.path,'utf8');
      if(name==='main.js'){
        code=replaceOne(code,"import.meta.env.BASE_URL+'assets/art/fitting-'+gear+'.webp'","packagedAssetUrl('art/fitting-'+gear+'.webp')");
+       code=replaceOne(code,"import.meta.env.BASE_URL+'assets/art/fitting-pets.webp'","packagedAssetUrl('art/fitting-pets.webp')");
        code=replaceOne(code,'href="./assets/geo/mountain.json" download','href="\'+packagedAssetUrl("geo/mountain.json")+\'" download="mountain.json"');
        code=replaceOne(code,'href="./assets/art/credits.txt"','href="\'+packagedAssetUrl("art/credits.txt")+\'"');
+     } else if(name==='companion-asset.js'){
+       code=replaceOne(code,"import.meta.env.BASE_URL+'assets/pets/'+id+'.glb'","packagedAssetUrl('pets/'+id+'.glb')");
      } else if(name==='platform.js'){
        code=replaceOne(code,"import.meta.env.BASE_URL+'assets/geo/'+name+'.json'","packagedAssetUrl(\"geo/\"+name+\".json\")");
      } else if(name==='landscape.js'){
@@ -51,7 +55,7 @@ const singleFileAssets={
 (async()=>{
   const compiled=await esbuild.build({absWorkingDir:project,entryPoints:['src/main.js'],bundle:true,write:false,format:'iife',target:['safari16','chrome100'],platform:'browser',minify:true,legalComments:'inline',loader:{'.css':'empty'},define:{'import.meta.env.BASE_URL':'"/"','process.env.NODE_ENV':'"production"'},plugins:[singleFileAssets]});
   const js=compiled.outputFiles[0].text.replace(/<\/script/gi,'<\\/script');
-  const types={'.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.txt':'text/plain;charset=utf-8','.json':'application/json'};
+  const types={'.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.txt':'text/plain;charset=utf-8','.json':'application/json','.glb':'model/gltf-binary'};
   const dest='public/assets',table={};
   const lobbyAssets={'art/ridgeline.webp':'image/webp','art/ridgeline-wide.webp':'image/webp','art/landing-title.woff':'font/woff'};
   const lobbyUri=key=>'data:'+lobbyAssets[key]+';base64,'+fs.readFileSync(path.join(dest,key)).toString('base64');

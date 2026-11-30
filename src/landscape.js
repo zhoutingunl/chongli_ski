@@ -272,10 +272,6 @@ function snowMaterial(uniforms,far,refined=false,cut=false) {
       if(pisteLights>.005){
         float pool=texture2D(lampMap,(vGround.xz-terrainBounds.xy)/terrainBounds.zw).r;
         outgoingLight+=diffuseColor.rgb*vec3(.91,.76,.53)*pool*pisteLights*.91;
-        if(ridgeScene==RIDGE_LAMPS){
-          float spill=smoothstep(.035,.67,pool);
-          outgoingLight+=diffuseColor.rgb*vec3(.56,.31,.083)*spill*pisteLights*ridgeBlend;
-        }
       }
       #include <opaque_fragment>
     `);
@@ -463,37 +459,8 @@ function makePisteLighting(scene,data) {
   const screen=new THREE.Vector2();
   glow.onBeforeRender=(renderer,scene,camera)=>{glowUniform.scale.value=renderer.getDrawingBufferSize(screen).y*camera.projectionMatrix.elements[5]*.5;};
   glow.renderOrder=2;group.add(glow);
-  let shafts;
-  function lampShafts(){
-    const opacity={value:0};
-    const material=new THREE.ShaderMaterial({uniforms:{opacity},transparent:true,depthWrite:false,side:THREE.FrontSide,blending:THREE.AdditiveBlending,
-      vertexShader:`varying vec3 eyeDirection,sideNormal;varying float along,distanceM;
-        void main(){vec4 w=instanceMatrix*vec4(position,1.);eyeDirection=cameraPosition-w.xyz;distanceM=length(eyeDirection);
-          sideNormal=mat3(instanceMatrix)*vec3(normal.x,0.,normal.z);along=.5-position.y;
-          gl_Position=projectionMatrix*viewMatrix*w;}`,
-      fragmentShader:`uniform float opacity;varying vec3 eyeDirection,sideNormal;varying float along,distanceM;
-        void main(){float chord=abs(dot(normalize(eyeDirection),normalize(sideNormal)));
-          float mist=smoothstep(.005,.10,along)*(1.-smoothstep(.56,1.,along));
-          float reach=1.-smoothstep(78.,210.,distanceM);
-          gl_FragColor=vec4(1.,.81,.55,opacity*chord*chord*mist*reach*.17);}`
-    });
-    const cones=new THREE.InstancedMesh(new THREE.ConeGeometry(1,1,20,1,true),material,lights.length);
-    const axis=new THREE.Vector3(),head=new THREE.Vector3(),foot=new THREE.Vector3(),up=new THREE.Vector3(0,1,0);
-    for(const [i,l] of lights.entries()){
-      head.set(...points.slice(i*3,i*3+3));
-      const x=l.p.x+l.rx*l.shoulder*.27+l.p.dx*7,z=l.p.z+l.rz*l.shoulder*.27+l.p.dz*7;
-      foot.set(x,data.height(x,z)+.30,z);axis.subVectors(head,foot);
-      dummy.position.copy(foot).lerp(head,.5);dummy.quaternion.setFromUnitVectors(up,axis.clone().normalize());
-      dummy.scale.set(6.8,axis.length(),6.8);dummy.updateMatrix();cones.setMatrixAt(i,dummy.matrix);
-    }
-    cones.name='Light shafts beneath piste lamps';cones.renderOrder=1;group.add(cones);
-    return {cones,opacity};
-  }
   return {texture,setLight(e){
     const amount=e.lampAmount||0;glowUniform.amount.value=amount;glowUniform.fogDensity.value=e.density;glow.visible=amount>.025;
-    const power=e.sceneId==='lamps'?amount*(e.sceneStrength??1):0;
-    if(power>.02&&!shafts)shafts=lampShafts();
-    if(shafts){shafts.cones.visible=power>.02;shafts.opacity.value=power;}
   }};
 }
 

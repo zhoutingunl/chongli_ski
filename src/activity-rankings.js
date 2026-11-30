@@ -1,17 +1,19 @@
 import {activityBoards,rankScore,rankValue} from './ski-engagement.js';
-import {engagementAvailable,publicRanks,submitRankScore} from './platform.js';
-import {heading,seg,button} from './settings.js';
+import {engagementAvailable,publicRanks,submitRankScore,read,store} from './platform.js';
+import {glyph} from './icons.js';
+import {button} from './settings.js';
 import {t,label} from './language.js';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const percent=value=>Number(value.toFixed(1))+'%';
-const row=(rank,name,value,detail='')=>'<div class="record"><div><b>'+escape(rank)+'　'+escape(name)+'</b>'+
-  (detail?'<small>'+escape(detail)+'</small>':'')+'</div><span>'+escape(value)+'</span></div>';
-const note=message=>'<p class="panel-foot">'+message+'</p>';
+const denied=e=>[1005,10003,1006].includes(e?.errCode);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const localValue=(tab,activity)=>tab==='distance'?activity.metres:activity.explored;
+const display=(tab,value)=>tab==='distance'?(value<1000?value+' m':(value/1000).toFixed(2)+' km'):value+t(' 条',' pistes');
+export const rankSubmissionKey='ridgeline.ski-log-scores.v1';
 
 export function createRankings(redraw){
-  const cache=new Map(),pending=new Set(),submitted=new Set();
+  const cache=new Map(),pending=new Set(),submitted=new Map();
+  const ownSubmission=tab=>submitted.get(tab)??read(rankSubmissionKey,{})?.[tab]??0;
   let unavailable=false,submitting=false;
   const online=()=>!unavailable&&engagementAvailable('ranking');
   async function load(tab,force=false){
@@ -30,60 +32,59 @@ export function createRankings(redraw){
         }
       }
     }catch(e){
-      if([1005,10003,1006].includes(e?.errCode))unavailable=true;
+      if(denied(e))unavailable=true;
       else cache.set(tab,{at:Date.now(),error:true});
     }finally{pending.delete(tab);redraw();}
   }
-  async function submit(tab,progress,activity){
-    if(submitting||!online()||!activityBoards[tab])return;
-    const {ridden,total}=progress.totals(),score=rankScore(tab,ridden,total,activity.count);
+  async function submit(tab,activity){
+    if(submitting||pending.has(tab)||!online()||!activityBoards[tab])return;
+    const score=rankScore(tab,localValue(tab,activity));
     if(!score)return;
     submitting=true;redraw();
     try{
       await submitRankScore(activityBoards[tab],score);
-      submitted.add(tab);cache.delete(tab);await load(tab,true);
+      submitted.set(tab,Math.max(score,ownSubmission(tab)));
+      store(rankSubmissionKey,{...read(rankSubmissionKey,{}),[tab]:submitted.get(tab)},{silent:true});
+      cache.delete(tab);await load(tab,true);
     }catch(e){
-      if([1005,10003,1006].includes(e?.errCode))unavailable=true;
+      if(denied(e))unavailable=true;
       else cache.set(tab,{...cache.get(tab),at:Date.now(),submitError:true});
     }finally{submitting=false;redraw();}
   }
-  function html(tab,progress,activity){
-    const publicMode=online(),kind=!publicMode&&tab==='visits'?'pistes':tab;
-    const {ridden,total}=progress.totals(),rate=total?100*ridden/total:0;
-    const tabs=[['explore',publicMode?t('探索率榜','Exploration'):t('雪场探索','Exploration')]];
-    if(publicMode)tabs.push(['visits',t('滑行次数榜','Piste visits')]);
-    tabs.push(['pistes',t('我的雪道占比','My piste shares')]);
-    let body=heading('PISTE LOG',publicMode?'雪场排行':'个人雪历',title())+seg('recordTab',tabs,kind);
-    if(kind==='pistes'){
-      body+=note(t('各雪道滑行次数 ÷ 我的总次数。同一条雪道可重复计入。','Visits to each piste divided by all your visits. Repeat rides count.'));
-      return body+(activity.count?activity.pistes.map(({key,count,share},i)=>row(i+1,label(key.split('/')[1]),
-        percent(share*100),label(key.startsWith('genting/')?'云顶':'万龙')+' · '+count+t(' 次',' visits'))).join(''):note(t('滑过第一条雪道后，这里会出现你的记录。','Ski a piste to start your log.')));
-    }
-    if(!publicMode){
-      body+=note(t('双雪场已探索 ','Pistes explored ')+ridden+'/'+total+' · '+percent(rate));
-      const sides=['wanlong','genting'].map(id=>[id,progress.totals(id)]).sort((a,b)=>b[1].ridden/b[1].total-a[1].ridden/a[1].total);
-      return body+sides.map(([id,data],i)=>row(i+1,label(id==='genting'?'云顶':'万龙'),percent(data.total?100*data.ridden/data.total:0),data.ridden+'/'+data.total)).join('')+
-        note(t('玩家公开榜可在支持排行榜的小红书小工具中查看。','Player rankings are available in supported Xiaohongshu mini-tools.'));
-    }
-    const explore=kind==='explore',data=cache.get(kind);
-    const local=rankScore(kind,ridden,total,activity.count);
-    body+=note(explore?t('按两座雪场已探索的雪道比例排名，每条雪道只计一次。','Ranked by the share of distinct pistes explored across both resorts.'):
-      t('按累计滑行次数排名。占比按本榜前 100 名的总次数计算。','Ranked by repeat-inclusive visits. Shares use the total visits of the top 100.'));
-    body+=note((explore?t('我的探索率 ','My exploration ')+percent(rate):t('我的滑行 ','My visits ')+activity.count+t(' 次','')));
-    const mine=data?.mine;
-    const validMine=mine?.status==='EXACT'&&rankValue(kind,mine.score)!=null;
-    if(validMine||mine?.status==='OVER_LIMIT'&&(submitted.has(kind)||!explore))body+=note(t('我的排名 ','My rank ')+(validMine?'#'+mine.rank:'500+'));
-    if(local>0&&(!validMine||local>mine.score)){
-      body+='<button class="setting-pill" data-act="rank-submit"'+(submitting?' disabled':'')+'>'+t('用我的进度上榜','Submit my progress')+'</button>';
-    }
-    if(data?.submitError)body+=note(t('提交未完成，可再次提交。','Submission did not finish. You can retry.'));
-    if(data?.error)return body+note(t('暂时无法读取公开榜。','Rankings are currently unavailable.'))+button('rank-retry',t('重试','Retry'),'setting-pill');
-    if(!data?.rows)return body+note(t('正在读取公开榜…','Loading rankings…'));
-    const rows=data.rows.filter(r=>rankValue(kind,r.score)!=null);
-    const sum=explore?0:rows.reduce((n,r)=>n+r.score,0);
-    return body+(rows.length?rows.map(r=>row('#'+r.rank,r.nickname||t('滑雪者','Skier'),explore?percent(rankValue(kind,r.score)):r.score+t(' 次',' visits'),
-      explore?'':t('榜内占比 ','Top 100 share ')+percent(100*r.score/sum))).join(''):note(t('还没有玩家上榜。','No ranked skiers yet.')));
+  const title=()=>online()?t('排行榜','Leaderboard'):t('滑行记录','Ski log');
+  function html(tab,activity){
+    const publicMode=online(),data=cache.get(tab);
+    const mine=data?.mine,val=localValue(tab,activity);
+    const validMine=mine?.status==='EXACT'&&rankValue(tab,mine.score)!=null&&Number.isInteger(mine.rank);
+    const outside=mine?.status==='OVER_LIMIT'&&ownSubmission(tab)>0;
+    const rank=validMine?'#'+mine.rank:outside?'500+':mine?.status==='OVER_LIMIT'?t('待确认','Unconfirmed'):t('未上榜','Not ranked');
+    const metric=tab==='distance'?t('累计里程','Total distance'):t('探索雪道数','Unique pistes');
+    const detail=tab==='distance'?t('所有实际滑行距离都计入，重复滑同一条雪道也累计。','All distance skied counts, including repeat runs.'):
+      t('万龙与云顶的具名雪道，每条只计一次。','Each named piste across Wanlong and Genting counts once.');
+    const tabs=[['distance',t('累计里程','Total distance')],['explored',t('探索雪道数','Unique pistes')]]
+      .map(([key,name])=>'<button data-choice="recordTab" data-value="'+key+'" aria-pressed="'+(tab===key)+'">'+name+'</button>').join('');
+    const icon='<svg viewBox="0 0 132 70" aria-hidden="true" fill="none"><path d="M1 65 36 30l14 13L81 9l50 56M12 65l24-24 14 13L81 22l39 43M25 65l11-11 14 12L81 36l26 29M60 65l21-17 17 17" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+    let body='<section class="ski-board"><header class="ski-board-head"><div><h2>'+title()+'</h2><p>'+t('万龙与云顶','Wanlong & Genting')+'</p></div>'+icon+
+      '<button class="icon-disc" data-act="close-panel" aria-label="'+t('关闭','Close')+'">'+glyph('close',18)+'</button></header>'+
+      '<div class="ski-board-tabs" role="group" aria-label="'+t('统计项目','Ranking metric')+'">'+tabs+'</div>'+
+      '<div class="ski-board-caption"><b>'+t('总榜','All time')+'</b><span>'+detail+'</span></div>';
+    if(publicMode){
+      const rows=(data?.rows||[]).filter(r=>rankValue(tab,r.score)!=null&&Number.isInteger(r.rank));
+      if(rows.length)body+='<ol class="ski-board-list" aria-label="'+metric+'">'+rows.map(r=>
+        '<li class="ski-board-row"><span class="ski-board-rank" data-place="'+r.rank+'">'+r.rank+'</span><span class="ski-board-name" title="'+escape(r.nickname)+'">'+
+          escape(r.nickname||t('滑雪者','Skier'))+'</span><b>'+display(tab,rankValue(tab,r.score))+'</b></li>').join('')+'</ol>';
+      else body+='<div class="ski-board-empty" role="status">'+(data?.error?t('暂时读不到公开榜。','Rankings are unavailable right now.'):
+        data?.rows?t('还没有玩家上榜。','No skiers ranked yet.'):t('正在读取公开榜…','Loading rankings…'))+
+        (data?.error?button('rank-retry',t('重试','Retry'),'setting-pill'):'')+'</div>';
+    }else body+='<div class="ski-board-empty">'+t('公开榜在支持排行榜的小红书小工具里查看。这里显示你的滑行记录。','Public rankings are available in supported Xiaohongshu mini-tools. Your records are shown here.')+'</div>';
+    body+='<div class="ski-board-own"><span>'+t('我的成绩','My score')+(publicMode?'<small>'+rank+'</small>':'')+'</span><strong>'+display(tab,val)+'</strong>';
+    if(publicMode&&val>0&&rankScore(tab,val)>(validMine?mine.score:outside?ownSubmission(tab):0))
+      body+='<button class="setting-pill" data-act="rank-submit"'+(submitting||!data?.rows?' disabled':'')+'>'+t(validMine||outside?'更新成绩':'用我的成绩上榜',validMine||outside?'Update score':'Submit my score')+'</button>';
+    body+='</div>';
+    if(data?.submitError)body+='<p class="panel-foot" role="status">'+t('提交未完成，可再次尝试。','Could not submit. Please try again.')+'</p>';
+    if(tab==='explored'&&activity.pistes.length)body+='<details class="ski-board-pistes"><summary>'+t('我滑过的雪道','Pistes I’ve explored')+'</summary><ul>'+
+      activity.pistes.map(({key})=>'<li>'+escape(label(key.split('/')[1]))+' <small>'+label(key.startsWith('genting/')?'云顶':'万龙')+'</small></li>').join('')+'</ul></details>';
+    return body+'</section>';
   }
-  const title=()=>online()?t('雪场排行榜','Mountain rankings'):t('我的雪道记录','My piste log');
   return {load,submit,html,title};
 }

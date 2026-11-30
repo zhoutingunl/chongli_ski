@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {createMountainClimate} from '../src/environment.js';
 import {prepareMountain} from '../src/mountain.js';
 import {Descent} from '../src/simulation.js';
-import {scenery,stops,cloudFloor,cloudRoof,trialRouteId,trialClimate,blendScenery,SceneryTrial} from '../src/scenery.js';
+import {scenery,stops,cloudFloor,cloudRoof,trialRouteId,trialClimate,blendScenery,SceneryTrial,seasonalScenes,createSceneryDirector,ART_ROTATION_MIN,ART_ROTATION_MAX} from '../src/scenery.js';
 import {sceneryUniforms,applySceneryUniforms} from '../src/scenic-materials.js';
 
 const source=new URL('../public/assets/geo/mountain.json',import.meta.url);
@@ -12,9 +12,9 @@ const mountain=prepareMountain(JSON.parse(readFileSync(source,'utf8')));
 const route=mountain.routes.find(r=>r.id===trialRouteId);
 const automatic=Object.freeze({time:'auto',weather:'auto'});
 
-test('同趟巡览按实际里程访问十种自然景观、六种画境各一次',()=>{
+test('同趟巡览按实际里程覆盖仍保留的九种自然效果和六种画境',()=>{
   const trial=new SceneryTrial();trial.enter(route,true);
-  assert.equal(scenery.filter(s=>s.group==='nature').length,10);
+  assert.equal(scenery.filter(s=>s.group==='nature').length,9);
   assert.equal(scenery.filter(s=>s.group==='art').length,6);
   const seen=[trial.id];
   for(let m=1;m<=route.length;m++)if(trial.advance(m))seen.push(trial.id);
@@ -107,4 +107,70 @@ test('同一趟的自动换景和原版得到同一份滑行轨迹、计时与�
   }
   assert.equal(base.mode,'finished');assert.equal(seen.size,scenery.length);
   assert.deepEqual(comparison.pisteVisits,base.pisteVisits);assert.equal(base.travel,comparison.travel);
+});
+
+test('自然效果只在自动配置里抽取，固定日夜和天气不会被改写',()=>{
+  const draw=createSceneryDirector(()=>.12), m=createMountainClimate(()=>.25);
+  assert.equal(draw({time:'day',weather:'clear',artEnabled:false},m).sceneId,undefined);
+  const night=draw({time:'night',weather:'auto'},m);
+  assert.equal(night.sceneId,'moon');
+  assert.equal(night.resolvedTime,'night');
+  const day=draw({time:'day',weather:'auto'},m);
+  assert.ok(seasonalScenes('day','clear').includes(day.sceneId));
+  assert.equal(day.resolvedTime,'day');
+  assert.ok(!scenery.some(s=>s.id==='lamps'));
+});
+
+test('艺术画境关闭时忽略旧画风，开启自动在对应时段稳定选景',()=>{
+  let rolls=0;
+  const draw=createSceneryDirector(()=>{rolls++;return .29;}),c=createMountainClimate(()=>.26);
+  const p={time:'night',weather:'clear',artEnabled:true,artScene:'auto'};
+  assert.equal(draw(p,c).sceneId,'starry');
+  c.advance(.25,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,'starry');
+  assert.equal(rolls,2);
+  const ink=draw({...p,artScene:'ink'},c);
+  assert.equal(ink.resolvedTime,'night');
+  assert.equal(ink.sceneId,'ink');
+  assert.equal(draw({...p,artEnabled:false,artScene:'ink'},c).sceneId,undefined);
+});
+
+test('从开启时间算起轮换画境，固定光雪也换景，停留时间不计入',()=>{
+  const c=createMountainClimate(()=>.30);
+  const draw=createSceneryDirector(()=>.50);
+  const p={time:'day',weather:'clear',artEnabled:false,artScene:'auto'};
+  c.advance(115,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,undefined);
+  p.artEnabled=true;
+  const first=draw(p,c);
+  assert.ok(['monet','ink','woodblock','mineral'].includes(first.sceneId));
+  const step=ART_ROTATION_MIN+(ART_ROTATION_MAX-ART_ROTATION_MIN)*.5;
+  c.advance(70,p.time,p.weather,false); // Paused at the trailhead.
+  c.advance(step-.01,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,first.sceneId);
+  c.advance(.02,p.time,p.weather,true);
+  const second=draw(p,c);
+  assert.notEqual(second.sceneId,first.sceneId);
+  assert.equal(second.resolvedTime,first.resolvedTime);
+  assert.equal(second.resolvedWeather,first.resolvedWeather);
+  assert.equal(draw(p,c).sceneId,second.sceneId);
+  for(let i=0;i<12;i++){
+    const before=draw(p,c).sceneId;
+    c.advance(ART_ROTATION_MAX+.1,p.time,p.weather,true);
+    assert.notEqual(draw(p,c).sceneId,before);
+  }
+});
+
+test('手选画境不会被计时器换掉，再切回自动后从当前重新开始',()=>{
+  const c=createMountainClimate(()=>0),draw=createSceneryDirector(()=>0);
+  const p={time:'night',weather:'clear',artEnabled:true,artScene:'ink'};
+  assert.equal(draw(p,c).sceneId,'ink');
+  c.advance(90,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,'ink');
+  p.artScene='auto';
+  assert.equal(draw(p,c).sceneId,'starry');
+  c.advance(ART_ROTATION_MIN-.01,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,'starry');
+  c.advance(.02,p.time,p.weather,true);
+  assert.equal(draw(p,c).sceneId,'galaxy');
 });

@@ -15,7 +15,6 @@ export const scenery=[
   scene('rose',natural,'粉金霞光','Rose alpenglow','sunset','clear','云边映成粉金色，背阳的雪坡留着淡紫的天光。','Peach light on the cloud rims and violet skylight across the shaded snow.','sun'),
   scene('cloudsea',natural,'云海穿行','Through the cloud sea','evening','clear','云层在海拔 1,830–1,870 米。山顶俯看，滑过玉龙道时穿云。','Look down from the ridge, then cross the 1,830–1,870 m cloud deck on Jade Dragon.'),
   scene('cloudbreak',natural,'云隙光','Cloudbreak','day','clear','看云隙投下的光斑沿坡移动，远近林带随之明暗。','Watch breaks in the clouds send moving pools of light across the snow and trees.'),
-  scene('lamps',natural,'灯光夜场','Floodlit pistes','night','clear','沿道边灯具看暖白光池与远处站房。','Follow the pools of lamplight towards the illuminated base.'),
   scene('starry',art,'梵高星空','Painted starry night','night','clear','树梢卷向一侧；钴蓝笔触从雪坡延伸到旋转的星空。','Curled boughs and cobalt strokes on the piste echo the swirls around the stars.','stars'),
   scene('woodblock',art,'浮世绘雪国','Snow-country woodcut','day','light','看分色的山坡、深蓝松枝和山脊上的细墨边。','Look for printed colour blocks, indigo branches and fine ridge rims.'),
   scene('galaxy',art,'星河之下','Beneath the Milky Way','night','clear','抬头沿星河寻找明亮星云和中间断续的暗尘带。','Trace the luminous galactic arm and its broken dark dust lane.','galaxy'),
@@ -27,11 +26,13 @@ export const scenery=[
   scene('halo',natural,'日晕与幻日','Halo and sundogs','day','clear','朝太阳看约 22° 日晕，两侧与太阳同高处有亮斑。','Face the sun to find the 22° halo and two bright sundogs at solar elevation.','sun')
 ];
 export const sceneById=new Map(scenery.map(s=>[s.id,s]));
+export const artScenes=scenery.filter(s=>s.group===art);
+export const ART_ROTATION_MIN=22,ART_ROTATION_MAX=32;
 // From the summit to the valley; the cloud deck spans 59–66% on the reference line.
 export const stops=[
   [0,'gold'],[.034,'rose'],[.070,'ink'],[.13,'monet'],[.195,'spindrift'],[.25,'halo'],
   [.303,'mineral'],[.365,'dust'],[.422,'cloudbreak'],[.49,'woodblock'],
-  [.56,'cloudsea'],[.673,'squall'],[.735,'moon'],[.794,'starry'],[.864,'galaxy'],[.927,'lamps']
+  [.56,'cloudsea'],[.673,'squall'],[.735,'moon'],[.794,'starry'],[.864,'galaxy']
 ];
 export class SceneryTrial {
   constructor(){this.close();}
@@ -72,13 +73,16 @@ export function trialClimate(trial,opts,climate){
   const weather=trial.example||opts.weather==='auto'?p.weather:opts.weather;
   const base=climate.sample(time,weather);
   if(trial.original)return base;
-  const e={...base,sceneId:p.id};
+  return applyScene(base,p.id);
+}
+
+function applyScene(base,id){
+  const e={...base,sceneId:id};
   const gust=.5+.5*Math.sin(e.elapsed*.57+.9*Math.sin(e.elapsed*.19));
-  switch(p.id){
+  switch(id){
     case 'rose':return ['dawn','evening','sunset'].includes(e.resolvedTime)?roseAlpenglow(e,1):e;
     case 'gold':if(e.sunAmount>.35)e.sun=0xffaa51;break;
     case 'cloudbreak':e.cloud=Math.max(e.cloud,.64*e.sunAmount);e.sky=blendColor(e.sky,0x405f83,e.sunAmount);break;
-    case 'lamps':e.lampAmount*=1.22;break;
     case 'moon':e.lampAmount*=1-.70*e.nightAmount;e.ambient*=1-.07*e.nightAmount;break;
     case 'monet':e.fog=blendColor(e.fog,0xd8bac8,.54*e.sunAmount);break;
     case 'mineral':e.fog=blendColor(e.fog,0xb9bd9b,.38*e.sunAmount);break;
@@ -92,10 +96,63 @@ export function trialClimate(trial,opts,climate){
       e.snowAmount*=.58+.42*gust;break;
     case 'starry':case 'galaxy':
       e.cloud*=1-.74*e.starAmount;
-      e.fog=blendColor(e.fog,p.id==='starry'?0x253e7b:0x17253e,e.nightAmount*.64);
+      e.fog=blendColor(e.fog,id==='starry'?0x253e7b:0x17253e,e.nightAmount*.64);
       break;
   }
   return e;
+}
+
+const daylight=new Set(['dawn','day','noon','evening','sunset']);
+const lowSun=new Set(['dawn','evening','sunset']);
+const nightSky=new Set(['night','aurora']);
+export function seasonalScenes(time,weather){
+  if(weather==='heavy')return ['squall'];
+  if(weather!=='clear')return [];
+  if(nightSky.has(time))return ['moon'];
+  if(!daylight.has(time))return [];
+  if(lowSun.has(time))return time==='sunset'?['gold','rose','cloudsea']:['rose','cloudsea'];
+  return ['cloudbreak','cloudsea','dust','spindrift','halo'];
+}
+
+// Natural phenomena stay tied to weather and light. Auto art has its own
+// timer, measured from the moment that style started, not the time-of-day slot.
+export function createSceneryDirector(random=Math.random){
+  const rolls=new Map();
+  let visit,rotation=null;
+  function pick(key,choices,chance){
+    if(!rolls.has(key)){
+      const r=random(),i=Math.min(choices.length-1,Math.floor(r/chance*choices.length));
+      rolls.set(key,choices.length&&r<chance?choices[i]:null);
+      if(rolls.size>28)rolls.delete(rolls.keys().next().value);
+    }
+    return rolls.get(key);
+  }
+  return (prefs,climate)=>{
+    const chosen=prefs.artEnabled&&sceneById.get(prefs.artScene);
+    const explicit=chosen?.group===art?chosen:null;
+    const time=explicit&&prefs.time==='auto'?explicit.time:prefs.time;
+    const base=climate.sample(time,prefs.weather);
+    if(visit!==base.visitId){visit=base.visitId;rolls.clear();rotation=null;}
+    if(!prefs.artEnabled||explicit)rotation=null;
+    if(explicit)return applyScene(base,explicit.id);
+    const when=base.resolvedTime,weather=base.resolvedWeather;
+    if(prefs.artEnabled){
+      const pool=nightSky.has(when)?['starry','galaxy']:lowSun.has(when)||when==='twilight'?
+        ['mineral','ink','monet']:['monet','ink','woodblock','mineral'];
+      const now=base.skiSeconds;
+      if(!rotation||now>=rotation.until||!pool.includes(rotation.id)){
+        const eligible=pool.filter(id=>id!==rotation?.id);
+        const id=eligible[Math.min(eligible.length-1,Math.floor(random()*eligible.length))];
+        const duration=ART_ROTATION_MIN+(ART_ROTATION_MAX-ART_ROTATION_MIN)*random();
+        rotation={id,until:now+duration};
+      }
+      return applyScene(base,rotation.id);
+    }
+    if(prefs.time!=='auto'&&prefs.weather!=='auto')return base;
+    const stamp=base.stageKey??when;
+    const id=pick('weather|'+stamp+'|'+weather,seasonalScenes(when,weather),weather==='heavy'?.75:.59);
+    return id?applyScene(base,id):base;
+  };
 }
 
 const radianceFields=['sky','horizon','fog','sun','hemi','ground','treeTint','cloudColor'];

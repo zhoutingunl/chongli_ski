@@ -1,5 +1,6 @@
+export {createPortraitRenderer} from './portrait-preview.js';
 import {LiftHelmet} from './lift-helmet.js';
-import {trialClimate,blendScenery,sceneById,cloudFloor,cloudRoof} from './scenery.js';
+import {createSceneryDirector,blendScenery,cloudFloor,cloudRoof} from './scenery.js';
 import {sceneryUniforms,applySceneryUniforms} from './scenic-materials.js';
 import {createIceDust} from './ice-dust.js';
 import {GlideCamera,cameraWindowMetres,frontCameraTarget,previewGlide,usesCameraWindow} from './camera-window.js';
@@ -8,6 +9,11 @@ import {nearbyLiftStation} from './lift-access.js';
 import {placeLiftSupports} from './lift-supports.js';
 import * as THREE from 'three';
 import {createRider} from './rider.js';
+import {avatarGear,companionFor} from './pet-config.js';
+import {renderedSnowSink} from './snow-terrain.js';
+import {createCompanion} from './companion-model.js';
+import {CompanionRun,companionDrawNear,catShoulderSpeed} from './pet-companion.js';
+import {makePawSnow,makePetContactShadow} from './paw-snow.js';
 import {createLandmark,createLift,createResortDistricts,setResortNight} from './resort.js';
 import {Descent} from './simulation.js';
 import {PisteTraffic} from './piste-traffic.js';
@@ -54,7 +60,8 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   };
   sun.castShadow=true;scene.add(sun,sun.target,hemi);
   const scenic=sceneryUniforms(),iceDust=createIceDust(scene);
-  let trial=null,transition=null;
+  const selectScenery=createSceneryDirector();
+  let transition=null,sceneTarget;
   const sky=createSky(scene,scenic),source=new THREE.Vector3();
   let forest,surface;
   onProgress('铺展雪道与远山');
@@ -87,7 +94,38 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   const trailGuide=createTrailGuide(scene,data,renderer,pisteProgress,surface.detail);
   const snowAir=createSnowAir(scene,data),fx=makeSnowFX(scene,data,snowAir,surface.grooveMaterial);
   let renderLighting,lightingLimited=false;
-  let rider=createRider(opts);scene.add(rider.group);bindScenicBuildings([rider.group],scenic,true);
+  function makeRider(){
+    const avatar=createRider(opts);scene.add(avatar.group);bindScenicBuildings([avatar.group],scenic,true);return avatar;
+  }
+  function remove(avatar){avatar.contactShadow?.dispose();avatar.dispose();}
+  let rider=makeRider(),companion=null,pawSnow=null,companionJob=0,pendingId=null,pending;
+  const companionRun=new CompanionRun(data);
+  const mountPoint=()=>new THREE.Vector3();
+  const catMount={anchor:mountPoint(),grip:mountPoint(),up:mountPoint(),ahead:mountPoint(),
+    top:Array.from({length:4},mountPoint),sleeve:Array.from({length:4},mountPoint),
+    normal:mountPoint(),course:mountPoint(),outside:mountPoint()};
+  const mountVectors=[catMount.anchor,catMount.grip,catMount.up,catMount.ahead,...catMount.top,...catMount.sleeve];
+  function equipCompanion(){
+    const id=companionFor(opts.companionId)?opts.companionId:null;
+    if(id===pendingId&&pending)return pending;
+    if(companion?.id===id)return Promise.resolve(companion);
+    pendingId=id;
+    const job=++companionJob;
+    if(companion){remove(companion);companion=null;}
+    sim.setCompanion(null);companionRun.reset();pawSnow?.reset();
+    if(!id){pending=null;kick();return Promise.resolve(null);}
+    pending=createCompanion(id,data.height).then(model=>{
+      if(companionJob!==job){model.dispose();return null;}
+      model.group.visible=false;scene.add(model.group);
+      model.contactShadow=makePetContactShadow(scene,data.height,model.dimensions.width*.64,model.dimensions.length*.53);
+      companionRun.configure(model.spec);sim.setCompanion(model.id);companion=model;
+      pawSnow??=makePawSnow(scene,data);snap=true;kick();return model;
+    }).catch(error=>{
+      if(companionJob===job){console.warn('Companion load failed',id,error);onEvent('companion-error',id);}
+      return null;
+    }).finally(()=>{if(companionJob===job){pending=null;pendingId=null;}});
+    return pending;
+  }
   const sim=new Descent(data,opts,rider.dimensions);
   sim.traffic=new PisteTraffic(data);
   const guests=createPisteGuests(scene,data);
@@ -100,7 +138,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   const trackingOrigin=new THREE.Vector3();
   const glideCamera=new GlideCamera();
   let autoCamera=false,previewRoute=null,glideGrade=0,horizonPitch=0;
-  const eyeOffset=new THREE.Vector3(),tipWorld=new THREE.Vector3(),sight=new THREE.Vector3(),orbitPivot=new THREE.Vector3(),frontEyes=new THREE.Vector3();
+  const eyeOffset=new THREE.Vector3(),eyePivot=new THREE.Vector3(),eyeArc=new THREE.Vector3(),tipWorld=new THREE.Vector3(),sight=new THREE.Vector3(),orbitPivot=new THREE.Vector3(),frontEyes=new THREE.Vector3();
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const pitchLimit=THREE.MathUtils.degToRad(85);
   let lookYaw=0,lookPitch=0,headPitch=0,roll=0,baseBearing=0,lookMovedAt=-Infinity;
@@ -147,8 +185,14 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     camera.aspect=width/height;camera.updateProjectionMatrix();kick();
   }
   const observer=new ResizeObserver(resize);observer.observe(host);resize();
-  function environment(){
-    conditions=trialClimate(trial,opts,climate);
+  function environment(immediate=false){
+    const next=selectScenery(opts,climate);
+    if(immediate||paused)transition=null;
+    if(sceneTarget!==next.sceneId){
+      transition=conditions&&!paused&&!immediate?{from:conditions,start:clock}:null;
+      sceneTarget=next.sceneId;
+    }
+    conditions=next;
     if(transition){
       const fraction=(clock-transition.start)/2.4;
       if(fraction>=1)transition=null;
@@ -167,19 +211,53 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     renderer.toneMappingExposure=e.exposure;
   }
   environment();
+  function positionAvatar(avatar,p,dt,posedNormal=null){
+    avatar.group.position.set(p.x,p.y+.004-renderedSnowSink(p,avatar.dimensions),p.z);
+    const span=p.snowTerrain?.relief ? .67 : 2;
+    if(posedNormal)surfNorm.copy(up).lerp(posedNormal,.78*p.perch).normalize();
+    else surfNorm.set((data.height(p.x-span,p.z)-data.height(p.x+span,p.z))/(2*span),
+      1,(data.height(p.x,p.z-span)-data.height(p.x,p.z+span))/(2*span)).normalize();
+    if(p.airHeight>.1)surfNorm.lerp(up,clamp(p.airHeight*.8,0,1)).normalize();
+    tiltQ.setFromUnitVectors(up,surfNorm);yawQ.setFromAxisAngle(up,-p.heading);tiltQ.multiply(yawQ);
+    if(snap||baseTurn||!dt)avatar.group.quaternion.copy(tiltQ);else avatar.group.quaternion.slerp(tiltQ,1-Math.exp(-dt*32));
+  }
   function updateAvatar(dt,p=sim){
     rider.group.visible=!ride;
     const embodied= (!station || station.view==='wide' || opts.view==='first');
     rider.setVisibility(embodied&&opts.view==='first'?'first':embodied&&opts.view==='tips'?'tips':'body');
-    rider.group.position.set(p.x,p.y+.004-p.snowSink,p.z);
-    const span=p.snowTerrain?.relief ? .67 : 2;
-    surfNorm.set((data.height(p.x-span,p.z)-data.height(p.x+span,p.z))/(2*span),
-      1,(data.height(p.x,p.z-span)-data.height(p.x,p.z+span))/(2*span)).normalize();
-    if(p.airHeight>.1)surfNorm.lerp(up,clamp(p.airHeight*.8,0,1)).normalize();
-    tiltQ.setFromUnitVectors(up,surfNorm);yawQ.setFromAxisAngle(up,-p.heading);tiltQ.multiply(yawQ);
-    if(snap||baseTurn)rider.group.quaternion.copy(tiltQ);else rider.group.quaternion.slerp(tiltQ,1-Math.exp(-dt*32));
+    positionAvatar(rider,p,dt);
     rider.update(p,dt,clock,helmet.progress);
     surface.setRiderShadow(!ride&&(!renderer.shadowMap.enabled||!sun.castShadow||opts.view==='first'||opts.view==='tips')?rider:null);
+    if(companion){
+      if(ride)companion.group.visible=false;
+      else{
+        const dog=companionRun.update(p,dt);
+        if(companion.spec.behavior==='shoulder'&&(dog.attached||p.speed>=catShoulderSpeed)){
+          rider.mountPoints(dog.side,catMount);
+          rider.group.updateWorldMatrix(true,false);
+          for(const point of mountVectors)point.applyMatrix4(rider.group.matrixWorld);
+          const {anchor,ahead,normal,course,outside}=catMount;
+          normal.subVectors(catMount.up,anchor).normalize();
+          course.subVectors(ahead,anchor).normalize();
+          outside.crossVectors(course,normal).multiplyScalar(dog.side);
+          // Move the hanging body a little outside the arm, not across the goggles.
+          const face=Math.atan2(course.x+.16*outside.x,-course.z-.16*outside.z);
+          catMount.adult=!rider.dimensions.isChild;
+          dog.rideShoulder(p,anchor,dt,face,catMount);
+        }else dog.fastAge=0;
+        if(companion.spec.behavior==='shoulder')sim.setCompanionShouldered(dog.onShoulder);
+        const wasVisible=companion.group.visible;
+        companion.group.visible=companionDrawNear(dog.distance,wasVisible);
+        if(companion.group.visible){
+          if(!wasVisible)companion.reset();
+          positionAvatar(companion,dog,dt,dog.attached?catMount.normal:null);
+          companion.update(dog,dt,clock,conditions.nightAmount,dog.attached?catMount:null);
+          if(dt)for(const f of companion.footfalls)pawSnow.add(f,p.snowSoftness||0);
+        }
+      }
+      companion.contactShadow.update(companionRun,companion.group.visible&&!companionRun.attached);
+    }
+    if(dt)pawSnow?.update(dt,conditions);
   }
   function moveCamera(dt,p=sim){
     const mode=opts.view,run=p.mode==='run';
@@ -220,17 +298,34 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
       // The horizon follows the line of travel. The eye itself follows the rider's
       // changing stance, so a tuck brings the snow closer without delaying road motion.
       if(first){
-        rider.group.localToWorld(rider.eyePosition(want));want.sub(bodyOrigin);
+        rider.group.localToWorld(rider.eyePosition(want));
+        // Swivel around the head rather than turning in front of the face.
+        // Otherwise the look-back rays see straight through the collar.
+        if(lookYaw){
+          rider.group.localToWorld(rider.eyePosition(eyePivot,0));
+          eyeArc.copy(want).sub(eyePivot);
+          eyePivot.copy(eyeArc).applyAxisAngle(up,-lookYaw).sub(eyeArc);
+        }else eyePivot.set(0,0,0);
+        want.sub(bodyOrigin);
         if(snap)eyeOffset.copy(want);else eyeOffset.lerp(want,1-Math.exp(-dt*(reducedMotion?7:17)));
-        want.copy(bodyOrigin).add(eyeOffset);
+        want.copy(bodyOrigin).add(eyeOffset).add(eyePivot);
+        const down=THREE.MathUtils.smoothstep(-lookPitch,.12,.62);
+        const around=THREE.MathUtils.smoothstep(Math.abs(lookYaw),.65,1.78);
+        const gaze=camHeading+lookYaw;
+        // A little clearance for the shoulder and hood in the fully turned view.
+        const clearance=(.16*down+.29*around)*bodyScale;
+        want.set(want.x+clearance*Math.sin(gaze),want.y+.075*down*bodyScale,want.z-clearance*Math.cos(gaze));
       }else{
-        const back=.15*rider.dimensions.lengthScale;
-        want.set(p.x-back*Math.sin(travel),p.y-p.snowSink+.90*bodyScale,p.z+back*Math.cos(travel));
+        // Keep the legs at the bottom of the frame, with the nose clear of
+        // the front knee in a snowboarder's sideways stance.
+        const board=opts.gear==='board';
+        const forward=(board?.40:.28)*bodyScale,height=(board?.96:1.02)*bodyScale;
+        want.set(p.x+forward*Math.sin(travel),p.y-renderedSnowSink(p,rider.dimensions)+height,p.z-forward*Math.cos(travel));
       }
       fov=tips?76:station?71:72+(reducedMotion?2:15)*fast+Math.min(2,p.boost*fast*2);
       const grade=THREE.MathUtils.degToRad(p.slope||0);
       let neutral=station?station.restPitch:-.16-.70*grade;
-      if(tips)neutral=-.57-.68*grade;
+      if(tips)neutral=(opts.gear==='board'?-.64:-.57)-.68*grade;
       else if(run){
         rider.group.localToWorld(rider.tipPosition(tipWorld));
         const toTip=tipWorld.sub(want);
@@ -278,6 +373,28 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
         const framing=.40+.60*bodyScale;
         back*=framing;side*=framing;lead*=framing;lift*=framing;eye*=bodyScale;
       }
+      const scoutFront=mode==='front'&&companion?.spec.behavior==='scout';
+      const pairing=companion&&companionRun.ready&&!companionRun.attached&&companionRun.distance<(scoutFront?10:4.8);
+      const widePair=pairing&&companion.spec.behavior==='wide';
+      if(mode==='front'&&pairing){
+        // A two-shot on the dog's side. The lower boom keeps the dog's face
+        // in view without aiming down from the human camera's full height.
+        const ahead=(companionRun.x-p.x)*fx+(companionRun.z-p.z)*fz;
+        back=-4.95-Math.max(0,ahead)*(scoutFront?.98:.65)-(widePair?.92:0);side=companionRun.side*.84;lift=.86;lead=0;eye=.67;fov=widePair?64:59;
+      }else if(mode==='right'&&pairing){
+        const small=companion.spec.height<.5;
+        back=small?-1.02:-1.28;side=companionRun.side*(companionRun.gap+(small?2.18:2.91));
+        lift=small?.54:.68;lead=.35;eye=small?.28:.45;fov=57;
+      }else if(mode==='follow'){
+        if(opts.gender==='boy'&&avatarGear(opts)==='board')side=-.88;
+        if(pairing){
+          const portrait=camera.aspect<.84;
+          back+=widePair?(portrait?2.85:1.14):portrait?.96:.60;
+          fov+=widePair?(portrait?8:3):portrait?4:1;
+          lead*=widePair&&portrait?.29:.64;lift*=.88;
+          side=companionRun.side*(portrait?.40:.12);
+        }
+      }
       const terrainBoom=framed||frontRun;
       const depth=terrainBoom ? Math.hypot(back,side,lift) : 0;
       let gradeX=0,gradeZ=0;
@@ -314,6 +431,22 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
       }else{
         want.set(x,Math.max(p.y+lift,data.height(x,z)+lift),z);
         look.set(aheadX,p.y+eye+(data.height(aheadX,aheadZ)-p.ground)*.75,aheadZ);
+      }
+      if(pairing&&mode==='follow'){
+        let sidestep=companionRun.side*companionRun.gap*.49;
+        if(widePair){
+          const companionLane=(companionRun.x-p.x)*rx+(companionRun.z-p.z)*rz;
+          const aimLane=(look.x-p.x)*rx+(look.z-p.z)*rz;
+          sidestep=companionLane*.53-aimLane;
+        }
+        look.x+=rx*sidestep;look.z+=rz*sidestep;
+      }
+      if(pairing&&(mode==='front'||mode==='right')){
+        const blend=mode==='right'?.94:.58;
+        look.x=THREE.MathUtils.lerp(look.x,companionRun.x,blend);look.z=THREE.MathUtils.lerp(look.z,companionRun.z,blend);
+        if(mode==='right'){
+          look.x+=.06*Math.sin(companionRun.heading);look.z-=.06*Math.cos(companionRun.heading);
+        }
       }
       baseBearing=wrap(Math.atan2(look.x-want.x,want.z-look.z)-lookYaw);
       addPitch=lookPitch;
@@ -372,6 +505,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     baseTurn=null;sim.pivotRate=0;
     snap=true;treesLag=1;lastUI=prev=0;
     input.trim=input.steer=0;input.boost=input.brake=false;fx.reset();snowAir.reset();
+    pawSnow?.reset();rider.reset?.();companion?.reset();companionRun.reset();
   }
   function showScene(){descentFrames.reset();updateAvatar(0);moveCamera(0);refreshLOD();kick();}
   function start(route){helmet.reset();route=navigation.safeRun(route);resetScene(route);environment();details.setRoute(route);showScene();}
@@ -473,86 +607,6 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     }
     onEvent('disembark',{side,route:sim.route,mode:sim.mode,end});
   }
-  let heldCamera=null,heldEye=null,framedId=null;
-  const framedCamera=new THREE.Quaternion();
-  const previewTarget=new THREE.Vector3();
-  // Find an open valley view from the held camera, without moving the athlete.
-  function aimAtValley(){
-    const eye=camera.position;
-    let best=-Infinity,azimuth=0,pitch=-.08;
-    for(let n=0;n<24;n++){
-      const angle=n*Math.PI/12,dx=Math.sin(angle),dz=Math.cos(angle);
-      let horizon=-Infinity;
-      for(let step=1;step<=28;step++){
-        const range=step*step*3.4+8;
-        const height=data.height(eye.x+range*dx,eye.z+range*dz);
-        const grade=(height-eye.y)/range;
-        if(range>310){
-          const deck=(Math.max(height+13,(cloudFloor+cloudRoof)/2)-eye.y)/range;
-          const sightline=THREE.MathUtils.clamp((deck-horizon)*13,-1,1);
-          const score=THREE.MathUtils.clamp((eye.y-height)/370,-1,1)+.50*sightline-.3*Math.abs(deck+.14);
-          if(score>best){best=score;azimuth=angle;pitch=THREE.MathUtils.clamp(deck,-.24,.055);}
-        }
-        horizon=Math.max(horizon,grade);
-      }
-    }
-    return previewTarget.set(Math.sin(azimuth),pitch,Math.cos(azimuth));
-  }
-  function stageThirdLift(){
-    const lift=lifts.find(item=>item.meta.id==='w1368988312');
-    const place=lift&&navigation.upperStation(lift.meta);
-    if(!place)return false;
-    stopAt(place.route,place,'wanlong',lift,'top',false);
-    const tree=forest.vista(sim.x,sim.y,sim.z,data.height);
-    const valley=tree?new THREE.Vector3(tree.x,0,tree.z):aimAtValley().clone();valley.y=0;valley.normalize();
-    const right=new THREE.Vector3(-valley.z,0,valley.x);
-    const eye=new THREE.Vector3(sim.x,0,sim.z).addScaledVector(valley,-8.8).addScaledVector(right,-1.65);
-    eye.y=Math.max(data.height(eye.x,eye.z)+.76,sim.y+2.13);station.eye.copy(eye);
-    station.target.copy(eye).addScaledVector(valley,48);station.target.y-=5.4;
-    station.homeEye.copy(eye);station.homeTarget.copy(station.target);station.fov=55;
-    camera.position.copy(eye);camera.lookAt(station.target);camera.fov=55;camera.updateProjectionMatrix();refreshLOD();
-    onEvent('disembark',{side:'wanlong',route:place.route,mode:sim.mode,end:'top'});
-    return true;
-  }
-  function previewScenery(next,fade=false,refreshAim=false){
-    if(refreshAim)framedId=null;
-    transition=fade?{from:conditions,start:clock}:null;
-    trial=next?.active?next:null;
-    const movedEye=!!heldEye;
-    if(heldEye){camera.position.copy(heldEye);heldEye=null;}
-    if(heldCamera){camera.quaternion.copy(heldCamera);heldCamera=null;}
-    environment();
-    if(!trial?.frozen||!trial.sky)framedId=null;
-    if(trial?.frozen){
-      heldCamera=camera.quaternion.clone();
-      const near=trial.preset.group==='art'&&forest.portrait(camera.position.x,camera.position.z);
-      trial.hasTree=!!near;
-      if(trial.tree&&near){
-        heldEye=camera.position.clone();
-        const dx=near.x-heldEye.x,dz=near.z-heldEye.z,n=Math.hypot(dx,dz)||1,range=Math.max(8.,near.h*1.49);
-        const x=near.x-dx*range/n+dz*range*.19/n,z=near.z-dz*range/n-dx*range*.19/n;
-        camera.position.set(x,data.height(x,z)+2.3,z);
-        camera.lookAt(near.x,near.y+near.h*.46,near.z);
-      }else if(trial.sky&&framedId===trial.sky)camera.quaternion.copy(framedCamera);
-      else if(trial.sky){
-        const look=sceneById.get(trial.sky).look;
-        if(look==='sun'||look==='crystals')previewTarget.fromArray(conditions.sunDir);
-        else if(look==='moon')previewTarget.fromArray(conditions.moonDir);
-        else if(look==='galaxy')previewTarget.set(-.15,.73,-.63);
-        else if(look==='stars')previewTarget.set(.24,.48,-.84);
-        else aimAtValley();
-        if(look==='crystals'){previewTarget.applyAxisAngle(up,.71);previewTarget.y=.09;}
-        else if(look!=='ridge')previewTarget.y=Math.max(.085,previewTarget.y);
-        camera.lookAt(previewTarget.normalize().multiplyScalar(100).add(camera.position));
-        framedId=trial.sky;framedCamera.copy(camera.quaternion);
-      }
-      fx.snowfall(0,conditions,camera.position);
-      snowAir.update(0,conditions,camera.position,sim,opts.quality,isMiniTool);
-    }
-    if(movedEye||heldEye)refreshLOD();
-    sun.position.copy(sun.target.position).addScaledVector(source,143);
-    kick();
-  }
   function renderFrame(){
     if(!isMiniTool&&opts.quality!=='lite')renderLighting??=createSnowLighting(renderer)||false;
     if(!isMiniTool&&opts.quality!=='lite'&&renderLighting)renderLighting(scene,camera,sun,conditions,opts.quality,lightingLimited);
@@ -587,12 +641,12 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     const pose=descentFrames.renderPose();
     if(!paused){
       updateAvatar(dt,pose);
-      fx.update(pose,dt,conditions,camera.position,rider.dimensions,rider.skiFeet);
+      fx.update(pose,dt,conditions,camera.position,rider.dimensions,rider.skiFeet,rider.boardContact);
     }
-    if(!trial?.frozen)moveCamera(dt,pose);
+    moveCamera(dt,pose);
     guests.draw(sim.traffic.actors,camera.position);
     treesLag+=dt;if(treesLag>.40){refreshLOD();treesLag=0;}
-    if(trial?.frozen&&trial.fromThirdLift)trailGuide.hide();
+
     else trailGuide.update(sim,navigation,opts.language,camera);
     if(!paused) snowAir.update(dt,conditions,camera.position,sim,opts.quality,isMiniTool);
     renderFrame();
@@ -608,14 +662,14 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
         adaptiveTime=adaptiveFrames=0;
       }
     }
-    if(!paused||(videoCanvasLocked&&trial?.frozen))kick();
+    if(!paused)kick();
   }
   function kick(){if(!frame&&active)frame=requestAnimationFrame(loop);}
   el.addEventListener('webglcontextlost',e=>{e.preventDefault();if(active){active=false;onEvent('lost');}});
+  if(opts.companionId){onProgress('加载伴跑伙伴');await equipCompanion();}
   return {
     sim,input,start,stage,trailhead,pushOff,beginRide,leaveRide,
     beforeDeparture:ready=>helmet.beforeDeparture(ready),
-    previewScenery,stageThirdLift,retryArt:forest.retryArt,
     photoFrame(){renderFrame();return el;},
     lockVideoCanvas(){
       videoCanvasLocked=true;adaptiveTime=adaptiveFrames=0;kick();
@@ -658,22 +712,24 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     continueAtBase(line){
       if(!sim.continueAtBase(line,baseTurn?.yaw??sim.travelHeading))return false;
       baseTurn=null;sim.pivotRate=0;camHeading=sim.travelHeading;resetLook();
-      fx.reset();snap=true;treesLag=1;details.setRoute(sim.freeSnowfront?null:sim.route);showScene();return true;
+      fx.reset();pawSnow?.reset();snap=true;treesLag=1;details.setRoute(sim.freeSnowfront?null:sim.route);showScene();return true;
     },
     recoverToPiste(){
       if(!sim.recoverToPiste())return false;
-      resetLook();fx.reset();snowAir.reset();details.setRoute(sim.route);snap=true;treesLag=1;
+      resetLook();fx.reset();snowAir.reset();pawSnow?.reset();rider.reset?.();companion?.reset();companionRun.reset();
+      details.setRoute(sim.route);snap=true;treesLag=1;
       showScene();return true;
     },
     get nearbyStation(){const n=nearestStation();return n?{name:n.lift.meta.name,end:n.end}:null;},
     pause(b){paused=b;input.lookX=input.lookY=input.trim=input.steer=0;input.brake=input.boost=false;prev=0;kick();},
     stop(){helmet.reset();active=false;paused=false;ride=station=baseTurn=null;sim.pivotRate=0;if(frame)cancelAnimationFrame(frame);frame=0;sim.mode='idle';},
-    environment(){environment();kick();},graphics(){graphicsScale=1;lightingLimited=false;sun.castShadow=!isMiniTool&&opts.quality!=='lite';resize();treesLag=1;kick();},
+    environment(){environment(true);kick();},graphics(){graphicsScale=1;lightingLimited=false;sun.castShadow=!isMiniTool&&opts.quality!=='lite';resize();treesLag=1;kick();},
+    changeCompanion:equipCompanion,
     changeRider(){
-      const previousScale=rider.dimensions.scale;
-      scene.remove(rider.group);rider.dispose();rider=createRider(opts);scene.add(rider.group);bindScenicBuildings([rider.group],scenic,true);
-      sim.gear=opts.gear;sim.dimensions=rider.dimensions;
-      if(previousScale!==rider.dimensions.scale)snap=true;
+      remove(rider);rider=makeRider();
+      sim.gear=avatarGear(opts);sim.dimensions=rider.dimensions;sim.moves.reset();sim.cancelJump();
+      if(sim.traffic?.playerHit?.released)sim.traffic.playerHit=null;
+      fx.reset();pawSnow?.reset();snap=true;
       updateAvatar(0);kick();
     },
     cameraChanged(){

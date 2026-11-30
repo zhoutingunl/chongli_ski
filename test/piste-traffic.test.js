@@ -27,13 +27,16 @@ function encounter(assist,gear='ski',along=29,moving=false){
   guest.opacity=1;t.actors=[guest];sim.speed=17;
   return {sim,t,guest};
 }
-test('白天持续有滑行者与同坐聊天的单板双人组，夜晚渐疏，两次出发的分布不同',()=>{
+test('白天有混合聊天搭档：双板站着，单板坐着，夜间都离场',()=>{
   const sim=setup(true),t=sim.traffic;
   t.advance(.1,sim);
-  const chat=t.actors.filter(a=>a.seated),moving=t.actors.filter(a=>!a.seated);
+  const chat=t.actors.filter(a=>a.chatting),moving=t.actors.filter(a=>!a.chatting);
   assert.equal(moving.length,7);assert.equal(chat.length,2);
   assert.ok(moving.some(a=>a.gear==='ski')&&moving.some(a=>a.gear==='board'));
-  assert.ok(chat.every(a=>a.gear==='board'&&a.pace===0));
+  assert.deepEqual(chat.map(a=>a.gear).sort(),['board','ski']);
+  assert.equal(chat.find(a=>a.gear==='ski').seated,false);
+  assert.equal(chat.find(a=>a.gear==='board').seated,true);
+  assert.ok(chat.every(a=>a.pace===0));
   const separation=Math.hypot(chat[0].x-chat[1].x,chat[0].z-chat[1].z);
   assert.ok(separation>1.5&&separation<3);
   assert.ok(Math.abs(chat[0].heading-chat[1].heading)>2);
@@ -46,8 +49,37 @@ test('白天持续有滑行者与同坐聊天的单板双人组，夜晚渐疏�
   assert.equal(t.actors[0],departing);assert.ok(departing.along>lastAlong);
   t.night=1;
   for(let i=0;i<750;i++)t.advance(dt,sim);
-  assert.equal(t.actors.filter(a=>!a.seated).length,2);assert.equal(t.actors.some(a=>a.seated),false);
+  assert.equal(t.actors.filter(a=>!a.chatting).length,2);assert.equal(t.actors.some(a=>a.chatting),false);
   t.night=0;sim.start(sim.route);t.advance(.1,sim);assert.notDeepEqual(t.actors.map(a=>a.along),starts);
+});
+test('实际绘制的聊天游客中，双板靴踩在两块板上并站直，单板靴随坐姿踩在板上',()=>{
+  const sim=setup(true),traffic=sim.traffic;
+  traffic.advance(1,sim);
+  const view=createPisteGuests(new Scene(),sim.data),eye=new Vector3(0,1500,0),matrix=new Matrix4();
+  const origin=(name,index)=>{
+    view.group.getObjectByName(name).getMatrixAt(index,matrix);
+    return new Vector3().setFromMatrixPosition(matrix);
+  };
+  for(const chat of traffic.actors.filter(a=>a.chatting)){
+    view.draw([chat],eye);
+    const body='Coats, helmets and gloves';
+    const feet=[origin(body,0),origin(body,1)],pelvis=origin(body,2);
+    const rise=pelvis.y-(feet[0].y+feet[1].y)*.5;
+    if(chat.gear==='ski'){
+      assert.ok(rise>.58,'Ski chat must render upright, not seated');
+      assert.equal(view.group.getObjectByName('Twin skis').count,2);
+      assert.equal(view.group.getObjectByName('Articulated sleeves and trousers').count,10);
+      for(let i=0;i<2;i++){
+        const deck=origin('Twin skis',i);
+        assert.ok(Math.hypot(feet[i].x-deck.x,feet[i].z-deck.z)<.04);
+      }
+    }else{
+      assert.ok(rise<.24,'Snowboard chat stays seated');
+      assert.equal(view.group.getObjectByName('Snowboards').count,1);
+      const midpoint=feet[0].clone().lerp(feet[1],.5),deck=origin('Snowboards',0);
+      assert.ok(Math.hypot(midpoint.x-deck.x,midpoint.z-deck.z)<.05);
+    }
+  }
 });
 test('穿过相邻帧中间的雪友也能检测到，错层或道外不触发碰撞',()=>{
   const other={prevX:0,prevZ:-1,x:0,z:1};

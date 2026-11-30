@@ -53,10 +53,9 @@ def check_lobby(browser, base):
             colour = swatches.last
             name = colour.get_attribute('aria-label')
             colour.click()
-            preview = panel.locator('.lobby-fit-preview .fitting-model')
-            before = preview.get_attribute('style')
-            panel.locator('[data-act=fitting-turn]').click()
-            assert preview.get_attribute('style') != before
+            portrait=panel.locator('[data-preview=girl]')
+            assert portrait.locator('.portrait-render').count()==1
+            assert '拖动' in portrait.get_attribute('aria-label')
             panel.locator('[data-act=close-panel]').click()
             page.reload()
             summary = page.locator('#kit-rider')
@@ -68,8 +67,13 @@ def check_lobby(browser, base):
                     page.locator(f'#home [data-act={action}]').click()
                     panel.locator(inside).wait_for()
                     panel.locator('[data-act=close-panel]').click()
-                page.locator('#home [data-act=scenery-start]').click()
-                page.locator('#scenery-desk').wait_for(timeout=90000)
+                assert page.locator('#home [data-act=scenery-start],#scenery-desk').count()==0
+                page.locator('#home [data-act=environment]').click()
+                panel.locator('[data-choice=artEnabled][data-value=off][aria-pressed=true]').wait_for()
+                assert panel.locator('[data-choice=artScene]').count()==0
+                panel.locator('[data-choice=artEnabled][data-value=on]').click()
+                panel.locator('[data-choice=artScene][data-value=auto][aria-pressed=true]').wait_for()
+                panel.locator('[data-act=close-panel]').click()
             if width == 320:
                 page.evaluate("""() => {
                     const key='ridgeline.preferences.v1', prefs=JSON.parse(localStorage.getItem(key));
@@ -84,7 +88,7 @@ def check_lobby(browser, base):
             assert not errors, errors
         finally:
             page.close()
-    print('PASS · departure choices, wardrobe, scene trial and map in five viewports', flush=True)
+    print('PASS · departure choices, wardrobe, environment and map in five viewports', flush=True)
 
 
 def check_cameras(browser, base):

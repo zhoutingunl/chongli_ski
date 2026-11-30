@@ -23,7 +23,7 @@ test('重复滑同一条道、道外滑程、提前上缆车和山脚续滑都�
   }
   s.splits.finish();meter.sample(state,'A',s,true);meter.sample(state,'A',s,true);
   const first=activityTotals(state,known);
-  assert.equal(first.count,3);assert.equal(first.metres,199);assert.equal(first.pistes[0].share,2/3);
+  assert.equal(first.count,3);assert.equal(first.explored,2);assert.equal(first.metres,199);assert.equal(first.pistes[0].share,2/3);
   s.travel+=140;meter.sample(state,'A',s,true);
   assert.equal(activityTotals(state,known).count,3);assert.equal(activityTotals(state,known).metres,339);
   s.splits=new PisteSplits();s.travel=22;s.splits.add(jade,22,6);meter.sample(state,'A',s,true);
@@ -41,17 +41,18 @@ test('超过一百趟仍有生涯总量，多设备合并重试不重复且不�
   const {metres,count}=activityTotals(merged.activity,known);assert.equal(metres,45125);assert.equal(count,151);
 });
 
-test('公开探索榜可区分全部64档，将旧整数计时分排除；次数榜保留实际次数',()=>{
-  for(let i=1;i<=64;i++){
-    const s=rankScore('explore',i,64,0);
-    assert.ok(s>999999&&s<=1000000);
-    assert.ok(Math.abs(rankValue('explore',s)-i*100/64)<1e-7);
-    assert.ok(s>rankScore('explore',i-1,64,0));
+test('累计里程和探索雪道数分别保留米数和条数，排除历史计时成绩',()=>{
+  for(const [tab,samples] of [['explored',[1,2,27,64,256]],['distance',[1,2,219,999,1000,55321,3456789,999999999]]]){
+    for(const n of samples){
+      const score=rankScore(tab,n);
+      assert.ok(score>999999&&score<=1000000);
+      assert.equal(rankValue(tab,JSON.parse(JSON.stringify(score))),n);
+      assert.ok(score>rankScore(tab,n-1));
+    }
+    assert.equal(rankValue(tab,972442),null);
+    assert.equal(rankValue(tab,999999),null);
+    assert.equal(rankScore(tab,0),0);
   }
-  assert.equal(rankValue('explore',972442),null);
-  assert.equal(rankValue('explore',999999),null);
-  assert.equal(rankValue('visits',rankScore('visits',20,64,145)),145);
-  assert.equal(rankScore('explore',0,64,0),0);
 });
 
 test('清除双雪场标记后，旧云快照不会还原标记，历史趟数、里程和本轮新探索均保留',()=>{
