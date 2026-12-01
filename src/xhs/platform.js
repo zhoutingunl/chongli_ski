@@ -222,6 +222,7 @@ export async function publicRanks(board){
   ]),6000);
   return {rows:list.data,mine};
 }
+export const publicRank=board=>deadline(sdk().getMyRank({board,period:'all'}),6000);
 export const submitRankScore=(board,score)=>deadline(sdk().submitScore({board,score}),6000);
 export async function cloudRead(){
   const api=sdk(),rows=[];

@@ -1,5 +1,5 @@
 import {activityBoards,rankScore,rankValue} from './ski-engagement.js';
-import {engagementAvailable,publicRanks,submitRankScore,read,store} from './platform.js';
+import {engagementAvailable,publicRank,publicRanks,submitRankScore,read,store} from './platform.js';
 import {glyph} from './icons.js';
 import {button} from './settings.js';
 import {t,label} from './language.js';
@@ -11,21 +11,25 @@ const localValue=(tab,activity)=>tab==='distance'?activity.metres:activity.explo
 const display=(tab,value)=>tab==='distance'?(value<1000?value+' m':(value/1000).toFixed(2)+' km'):value+t(' 条',' pistes');
 export const rankSubmissionKey='ridgeline.ski-log-scores.v1';
 
-export function createRankings(redraw){
-  const cache=new Map(),pending=new Set(),submitted=new Map();
-  const ownSubmission=tab=>submitted.get(tab)??read(rankSubmissionKey,{})?.[tab]??0;
-  let unavailable=false,submitting=false;
+export function createRankings(redraw,visibleTab){
+  const cache=new Map(),pending=new Map(),updates=new Map(),failed=new Set(),unconfirmed=new Map();
+  const ownSubmission=tab=>read(rankSubmissionKey,{})?.[tab]??0;
+  const acceptedScore=(tab,mine)=>mine?.status==='EXACT'&&rankValue(tab,mine.score)!=null?mine.score:0;
+  const bestScore=tab=>Math.max(ownSubmission(tab),acceptedScore(tab,cache.get(tab)?.mine));
+  let unavailable=false;
   const online=()=>!unavailable&&engagementAvailable('ranking');
   async function load(tab,force=false){
     if(!online()||!activityBoards[tab]||pending.has(tab))return;
     if(!force&&Date.now()-(cache.get(tab)?.at||0)<45000)return;
-    pending.add(tab);
+    const request={};
+    pending.set(tab,request);
     try{
-      for(let attempt=0;;attempt++){
+      for(let attempt=0;pending.get(tab)===request;attempt++){
         try{
           const {rows,mine}=await publicRanks(activityBoards[tab]);
           if(!Array.isArray(rows)||!mine)throw Error('Invalid board');
-          cache.set(tab,{at:Date.now(),rows,mine});break;
+          if(pending.get(tab)===request)cache.set(tab,{at:Date.now(),rows,mine});
+          break;
         }catch(e){
           if(e?.errCode!==2002||attempt>=3)throw e;
           await wait(500*2**attempt);
@@ -33,23 +37,65 @@ export function createRankings(redraw){
       }
     }catch(e){
       if(denied(e))unavailable=true;
-      else cache.set(tab,{at:Date.now(),error:true});
-    }finally{pending.delete(tab);redraw();}
+      else if(pending.get(tab)===request)cache.set(tab,{at:Date.now(),error:true});
+    }finally{
+      if(pending.get(tab)===request)pending.delete(tab);
+      redraw();
+    }
   }
-  async function submit(tab,activity){
-    if(submitting||pending.has(tab)||!online()||!activityBoards[tab])return;
-    const score=rankScore(tab,localValue(tab,activity));
-    if(!score)return;
-    submitting=true;redraw();
+  function confirm(tab,score){
+    if(score>ownSubmission(tab))store(rankSubmissionKey,{...read(rankSubmissionKey,{}),[tab]:score},{silent:true});
+    if(score>=(unconfirmed.get(tab)||0))unconfirmed.delete(tab);
+    failed.delete(tab);
+    // A list read started before this write can no longer update the cache.
+    cache.delete(tab);pending.delete(tab);
+  }
+  async function push(tab,update){
     try{
-      await submitRankScore(activityBoards[tab],score);
-      submitted.set(tab,Math.max(score,ownSubmission(tab)));
-      store(rankSubmissionKey,{...read(rankSubmissionKey,{}),[tab]:submitted.get(tab)},{silent:true});
-      cache.delete(tab);await load(tab,true);
-    }catch(e){
-      if(denied(e))unavailable=true;
-      else cache.set(tab,{...cache.get(tab),at:Date.now(),submitError:true});
-    }finally{submitting=false;redraw();}
+      while(online()&&update.score>bestScore(tab)){
+        const score=update.score,board=activityBoards[tab];
+        try{
+          if(score>(unconfirmed.get(tab)||0)){
+            try{
+              const result=await submitRankScore(board,score);
+              if(rankValue(tab,result?.score)==null||result.score<score)throw Error('Invalid submitted score');
+              confirm(tab,result.score);
+            }catch(e){
+              if(e?.errCode!==2004)throw e;
+              unconfirmed.set(tab,score);
+            }
+          }
+          if(unconfirmed.has(tab)){
+            // Unknown writes are checked against the server, not sent again.
+            const accepted=acceptedScore(tab,await publicRank(board));
+            if(accepted>=unconfirmed.get(tab))confirm(tab,accepted);
+            else failed.add(tab);
+          }
+        }catch(e){
+          if(denied(e))unavailable=true;
+          else failed.add(tab);
+        }
+        if(update.score===score)break;
+      }
+    }finally{
+      updates.delete(tab);
+      if(visibleTab()===tab&&!cache.has(tab))void load(tab);
+      redraw();
+    }
+  }
+  function sync(activity){
+    if(!online())return;
+    for(const tab of Object.keys(activityBoards)){
+      const score=rankScore(tab,localValue(tab,activity));
+      if(score<=bestScore(tab))continue;
+      const running=updates.get(tab);
+      if(running)running.score=Math.max(running.score,score);
+      else{
+        const update={score};updates.set(tab,update);
+        void push(tab,update);
+      }
+    }
+    redraw();
   }
   const title=()=>online()?t('排行榜','Leaderboard'):t('滑行记录','Ski log');
   function html(tab,activity){
@@ -57,7 +103,7 @@ export function createRankings(redraw){
     const mine=data?.mine,val=localValue(tab,activity);
     const validMine=mine?.status==='EXACT'&&rankValue(tab,mine.score)!=null&&Number.isInteger(mine.rank);
     const outside=mine?.status==='OVER_LIMIT'&&ownSubmission(tab)>0;
-    const rank=validMine?'#'+mine.rank:outside?'500+':mine?.status==='OVER_LIMIT'?t('待确认','Unconfirmed'):t('未上榜','Not ranked');
+    const rank=validMine?'#'+mine.rank:outside?'500+':mine?.status==='OVER_LIMIT'||!mine&&ownSubmission(tab)>0?t('待确认','Unconfirmed'):t('未上榜','Not ranked');
     const metric=tab==='distance'?t('累计里程','Total distance'):t('探索雪道数','Unique pistes');
     const detail=tab==='distance'?t('所有实际滑行距离都计入，重复滑同一条雪道也累计。','All distance skied counts, including repeat runs.'):
       t('万龙与云顶的具名雪道，每条只计一次。','Each named piste across Wanlong and Genting counts once.');
@@ -77,14 +123,16 @@ export function createRankings(redraw){
         data?.rows?t('还没有玩家上榜。','No skiers ranked yet.'):t('正在读取公开榜…','Loading rankings…'))+
         (data?.error?button('rank-retry',t('重试','Retry'),'setting-pill'):'')+'</div>';
     }else body+='<div class="ski-board-empty">'+t('公开榜在支持排行榜的小红书小工具里查看。这里显示你的滑行记录。','Public rankings are available in supported Xiaohongshu mini-tools. Your records are shown here.')+'</div>';
-    body+='<div class="ski-board-own"><span>'+t('我的成绩','My score')+(publicMode?'<small>'+rank+'</small>':'')+'</span><strong>'+display(tab,val)+'</strong>';
-    if(publicMode&&val>0&&rankScore(tab,val)>(validMine?mine.score:outside?ownSubmission(tab):0))
-      body+='<button class="setting-pill" data-act="rank-submit"'+(submitting||!data?.rows?' disabled':'')+'>'+t(validMine||outside?'更新成绩':'用我的成绩上榜',validMine||outside?'Update score':'Submit my score')+'</button>';
-    body+='</div>';
-    if(data?.submitError)body+='<p class="panel-foot" role="status">'+t('提交未完成，可再次尝试。','Could not submit. Please try again.')+'</p>';
+    body+='<div class="ski-board-own"><span>'+t('我的成绩','My score')+(publicMode?'<small>'+rank+'</small>':'')+'</span><strong>'+display(tab,val)+'</strong></div>';
+    if(publicMode){
+      const status=updates.has(tab)?t('正在同步公开榜成绩…','Syncing your public score…'):
+        failed.has(tab)&&rankScore(tab,val)>bestScore(tab)?t('暂未同步，本机成绩已保留，下次结算时会再同步。','Not synced yet. Your score is saved locally and will sync after the next run.'):
+          t('滑到山脚结算后，成绩会自动更新到公开榜。','Your public score updates automatically after you finish a run.');
+      body+='<p class="panel-foot" role="status">'+status+'</p>';
+    }
     if(tab==='explored'&&activity.pistes.length)body+='<details class="ski-board-pistes"><summary>'+t('我滑过的雪道','Pistes I’ve explored')+'</summary><ul>'+
       activity.pistes.map(({key})=>'<li>'+escape(label(key.split('/')[1]))+' <small>'+label(key.startsWith('genting/')?'云顶':'万龙')+'</small></li>').join('')+'</ul></details>';
     return body+'</section>';
   }
-  return {load,submit,html,title};
+  return {load,sync,html,title};
 }

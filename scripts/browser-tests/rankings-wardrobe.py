@@ -1,4 +1,4 @@
-"""Verify the packaged leaderboards, restored fitting room and container-only author hint."""
+"""Verify automatic package leaderboards, the restored fitting room and container-only author hint."""
 import argparse
 import tempfile
 from pathlib import Path
@@ -9,8 +9,9 @@ from importlib import import_module
 
 platform=import_module('art-storage-release')
 CONFIG="""({
-  gear:'board',gender:'male',color:'#476d91',resort:'wanlong',view:'follow',language:'zh',music:false,headwear:'pom',headwearColour:'#a93d35'
+  gear:'board',gender:'male',color:'#476d91',resort:'wanlong',view:'follow',quality:'lite',language:'zh',music:false,headwear:'pom',headwearColour:'#a93d35'
 })"""
+RANK_RUN='wanlong-piste-15'  # Silver Dragon; not in the seeded known pistes.
 NATIVE="""(() => {
   const state=window.localStorage;
   const p='native:ridgeline.';
@@ -22,11 +23,12 @@ NATIVE="""(() => {
   });
   const stored={};
   const score=(board,n)=>999999+n/(board===1?1e9:65536);
+  const denyIfRequested=()=>{if(sessionStorage.getItem('testDenyRanks'))throw {errCode:1005};};
   window.testRanks=[];
   Object.assign(window.xhs.miniTool,{
     getRankList:async ({board,period})=>{
       window.testRanks.push(['list',board,period]);
-      if(sessionStorage.getItem('testDenyRanks'))throw {errCode:1005};
+      denyIfRequested();
       return {data:[
         {rank:1,nickname:'银松',score:score(board,board===1?55300:24)},
         {rank:2,nickname:'山风',score:score(board,board===1?38700:17)},
@@ -37,14 +39,56 @@ NATIVE="""(() => {
         {rank:7,nickname:'旧计时赛',score:982441}
       ]};
     },
-    getMyRank:async ({board,period})=>stored[board]?{status:'EXACT',rank:15,score:stored[board]}:{status:'UNRANKED'},
-    submitScore:async ({board,score})=>{window.testRanks.push(['submit',board,score]);return {score:stored[board]=score};}
+    getMyRank:async ({board,period})=>{
+      window.testRanks.push(['mine',board,period]);
+      denyIfRequested();
+      return stored[board]?{status:'EXACT',rank:15,score:stored[board]}:{status:'UNRANKED'};
+    },
+    submitScore:async ({board,score})=>{
+      window.testRanks.push(['submit',board,score]);
+      denyIfRequested();
+      return {score:stored[board]=score};
+    }
   });
 })();""".replace('CONFIG',CONFIG)
+
+def rank_submits(page):
+    return page.evaluate("window.testRanks.filter(([kind])=>kind==='submit')")
+
+def finish_rank_run(page,previous_metres):
+    prior_submits=rank_submits(page)
+    page.locator('#station-card [data-act=launch-trail]').tap(timeout=100000)
+    page.wait_for_function("window.testWorld?.sim.mode==='run'")
+    assert page.evaluate('window.testWorld.sim.route.id')==RANK_RUN
+    # Observe a real HUD sample with changed activity, but no score upload.
+    page.evaluate('window.testWorld.sim.travel=620')
+    page.wait_for_function("""previous => {
+      const {devices}=JSON.parse(localStorage.getItem('native:ridgeline.activity.v1'));
+      return Object.values(devices).reduce((metres,part)=>metres+part.metres,0)>=previous+620;
+    }""",arg=previous_metres)
+    assert rank_submits(page)==prior_submits
+
+    # Represent the skipped part of this named piste with the real split
+    # accumulator. Leave the last few centimetres (and the finish event) to
+    # the world loop; the last ~30 m are below the ordinary HUD sample threshold.
+    page.evaluate("""() => {
+      const s=window.testWorld.sim,r=s.route,along=r.length-.18,f=r.glideFrame(along),y=s.data.height(f.x,f.z);
+      s.splits.add(s.pisteName(r.resort+'/'+r.name),650,60);
+      Object.assign(s,{along,x:f.x,z:f.z,ground:y,y,speed:1,heading:f.angle,travelHeading:f.angle,travel:650,elapsed:60});
+      s.surface();
+    }""")
+    page.locator('#base-actions:not([hidden])').wait_for()
+    return page.evaluate('Math.round(window.testWorld.sim.travel)')
 
 def check_native(browser,origin,out):
     page=browser.new_page(viewport={'width':390,'height':844},device_scale_factor=1.5,has_touch=True,is_mobile=True)
     page.add_init_script(platform.INIT+'\n'+NATIVE)
+
+    def hook_world(route):
+        response=route.fetch()
+        route.fulfill(response=response,body=response.text()+platform.WORLD_HOOK)
+
+    page.route('**/world.js',hook_world)
     errors=[]
     page.on('pageerror',lambda e:errors.append(str(e)))
     page.goto(origin)
@@ -52,33 +96,80 @@ def check_native(browser,origin,out):
     panel=page.locator('#panel')
     close=lambda:panel.locator('[data-act=close-panel]').tap()
     choose=lambda kind,value:panel.locator('[data-choice='+kind+'][data-value="'+value+'"]').tap()
+    own=panel.locator('.ski-board-own')
+    manual_submit=panel.locator('[data-act=rank-submit]')
+    restart=page.locator('#base-actions [data-act=restart]')
+
+    def open_base_records():
+        page.locator('#base-result').tap()
+        panel.locator('.finish-actions [data-act=records]').tap()
+
+    def assert_fallback(metres):
+        panel.get_by_text('公开榜在支持排行榜的小红书小工具里查看。',exact=False).wait_for()
+        assert panel.locator('.ski-board-row').count()==0 and manual_submit.count()==0
+        assert own.locator('strong').text_content()==f'{metres/1000:.2f} km'
+
     open_home('records')
     panel.get_by_text('55.30 km').wait_for()
+    assert panel.get_by_role('heading',name='排行榜').is_visible()
     assert panel.locator('.ski-board-row').count()==6
-    assert panel.locator('.ski-board-own strong').text_content()=='32.77 km'
+    assert own.locator('strong').text_content()=='32.77 km'
     assert panel.get_by_text('雪脊 <test>').count()==1 and panel.get_by_text('旧计时赛').count()==0
+    assert manual_submit.count()==0
     page.screenshot(path=out/'rankings-portrait-fixture.png')
-    panel.locator('[data-act=rank-submit]:enabled').tap()
-    panel.get_by_text('#15').wait_for()
     choose('recordTab','explored')
     panel.get_by_text('24 条').wait_for()
-    assert panel.locator('.ski-board-own strong').text_content()=='2 条'
-    panel.locator('[data-act=rank-submit]:enabled').tap()
-    panel.get_by_text('#15').wait_for()
-    calls=page.evaluate('testRanks')
-    submits=[c for c in calls if c[0]=='submit']
-    assert [c[1] for c in submits]==[1,2] and len(submits)==2,calls
-    assert abs((submits[0][2]-999999)*1e9-32765)<.1 and abs((submits[1][2]-999999)*65536-2)<1e-6
-    assert all(c[2]=='all' for c in calls if c[0]=='list')
+    assert own.locator('strong').text_content()=='2 条' and manual_submit.count()==0
+    calls=page.evaluate('window.testRanks')
+    assert {tuple(c) for c in calls}=={(kind,board,'all') for kind in ('list','mine') for board in (1,2)},calls
+    close()
+
+    open_home('map')
+    choose('route',RANK_RUN)
+    panel.locator('[data-act=apply-route]:enabled').tap()
+    metres=32765
+    metres+=finish_rank_run(page,metres)
+    submits=rank_submits(page)
+    assert sorted(submits)==[['submit',1,999999+metres/1e9],['submit',2,999999+3/65536]],submits
+    open_base_records()
+    own.get_by_text('#15',exact=True).wait_for()
+    assert own.locator('strong').text_content()=='3 条' and manual_submit.count()==0
+    choose('recordTab','distance')
+    own.get_by_text('#15',exact=True).wait_for()
+    assert own.locator('strong').text_content()==f'{metres/1000:.2f} km' and manual_submit.count()==0
+    assert rank_submits(page)==submits
+    close()
+
+    restart.tap()
+    metres+=finish_rank_run(page,metres)
+    submits=submits+[['submit',1,999999+metres/1e9]]
+    assert rank_submits(page)==submits
+    open_base_records()
+    own.get_by_text('#15',exact=True).wait_for()
+    assert own.locator('strong').text_content()==f'{metres/1000:.2f} km'
+    choose('recordTab','explored')
+    own.get_by_text('#15',exact=True).wait_for()
+    assert own.locator('strong').text_content()=='3 条' and manual_submit.count()==0
+    assert rank_submits(page)==submits
     page.set_viewport_size({'width':844,'height':390})
     page.screenshot(path=out/'rankings-landscape-fixture.png')
-    page.evaluate("sessionStorage.setItem('testDenyRanks','1')")
-    page.reload()
-    open_home('records')
-    panel.get_by_text('公开榜在支持排行榜的小红书小工具里查看。',exact=False).wait_for()
-    assert panel.locator('.ski-board-own strong').text_content()=='32.77 km'
     close()
     page.set_viewport_size({'width':390,'height':844})
+
+    page.evaluate("sessionStorage.setItem('testDenyRanks','1')")
+    restart.tap()
+    metres+=finish_rank_run(page,metres)
+    submits=submits+[['submit',1,999999+metres/1e9]]
+    assert rank_submits(page)==submits
+    open_base_records()
+    choose('recordTab','distance')
+    assert_fallback(metres)
+    assert rank_submits(page)==submits
+    page.reload()
+    open_home('records')
+    assert_fallback(metres)
+    assert not rank_submits(page)
+    close()
     page.locator('#home-rider:enabled').tap()
     assert panel.locator('[data-preview][data-kind=rider]').count()==4
     assert panel.locator('.wardrobe-stage,[data-choice=headwear],[data-choice=portraitFocus]').count()==0
@@ -113,7 +204,7 @@ def check_native(browser,origin,out):
     assert panel.locator('[data-choice=color][aria-pressed=true]').get_attribute('data-value')=='#aa5536'
     assert not errors,errors
     page.close()
-    print('PASS packaged leaderboard scores, restored fitting room and native hints',flush=True)
+    print('PASS packaged read-only leaderboards, finish-only scores, denied permission, fitting room and native hints',flush=True)
 
 def check_preview(browser,html):
     page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)

@@ -75,7 +75,7 @@ const keys=new Set(),holds=new Set(),touches=new Map(),drivePointers=new Map();
 let drag=0,trim=0,multi=null,backDepart=false;
 let activity,device;
 const meter=new ActivityMeter();
-const rankings=createRankings(()=>{if(page==='records')renderPanel(true);});
+const rankings=createRankings(()=>{if(page==='records')renderPanel(true);},()=>page==='records'?recordTab:null);
 let cloudTimer,cloudBusy,cloudUnavailable=false,cloudStatus,cloudPending=false;
 let feedback,feedbackTime=-Infinity;
 let booting=isMiniTool, recording,clip,clipFocus,viewedClip,clockTimer,recordStart;
@@ -471,6 +471,7 @@ function worldEvent(type,arg){
     paintHUD();sound.update(screen==='lift'?3:arg.speed,(arg.skid||0)*.65+(arg.brake||0)*.6,document.hidden);refreshMusic();}
   if(type==='finish'&&!recorded){
     recorded=true;screen='base';tray=false;saveDescent(arg);
+    rankings.sync(activityTotals(activity,pisteProgress.publicPistes));
     gameVibration('heavy');scheduleCloud(3000);clearInputs();hudVisible(true);paintHUD();refreshMusic();
   }
   if(type==='disembark'){routeId=arg.route.id;screen=arg.mode;recorded=false;summitChoice='';
@@ -1049,7 +1050,6 @@ function action(a){
   if(['map','help','view','rider','companion','environment','records','settings','sources'].includes(a))return openPanel(a);
   if(a==='finish')return openPanel('finish');
   if(a==='rank-retry')return rankings.load(recordTab,true);
-  if(a==='rank-submit')return rankings.submit(recordTab,activityTotals(activity,pisteProgress.publicPistes));
   if(a==='sync-cloud')return syncCloud(true);
   if(a==='home')return home();
   if(a==='reload')return location.reload();
