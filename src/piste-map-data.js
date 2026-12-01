@@ -1,0 +1,85 @@
+import {clamp} from './mountain.js';
+
+export const mapElevationScale=4;
+export const mapRouteSide=route=>route.catalogResort||route.resort;
+export const mapResortColors={wanlong:'#e8a796',genting:'#7fc5ce'};
+
+// Draw and pick each catalogue piste's own alignment. Shared runouts and
+// multi-piste itineraries remain available from the directory without adding
+// duplicate skiable lines to the model.
+export function mapPistes(data){
+  const pistes=[];
+  for(const route of data.allRoutes){
+    const start=route.primaryStartIndex??0,end=route.primaryEndIndex;
+    if(Number.isInteger(end)&&end>start)pistes.push({route,points:route.points.slice(start,end+1)});
+  }
+  return pistes;
+}
+
+// The displayed maximum is the highest mapped ski terrain for each resort,
+// not a valley landmark or a height from the exaggerated display mesh.
+export function mapResortPeaks(data,pistes=mapPistes(data)){
+  const peaks=new Map();
+  function compare(side,x,z){
+    const elevation=data.height(x,z);
+    if(elevation>(peaks.get(side)?.elevation??-Infinity))peaks.set(side,{id:side+'-peak',side,x,z,elevation});
+  }
+  for(const {route,points} of pistes){
+    const side=mapRouteSide(route);
+    for(const [x,z] of sampleMapPath(points,8))compare(side,x,z);
+  }
+  for(const {resort,x,z,kind} of data.landmarks)if(kind==='summit')compare(resort,x,z);
+  return [...peaks.values()];
+}
+
+// Shared by both renderers. Dragging, pinching, a missed tap, or tapping a
+// different line breaks the pair. Touch and mouse use the same affordance.
+export function mapTapHandler(onPick,onOpen){
+  let previous;
+  function reset(){previous=null;}
+  function tap(route,{clientX:x,clientY:y,pointerType:type,timeStamp:time}){
+    if(!route){reset();return;}
+    if(onOpen&&previous?.id===route.id&&previous.type===type&&time>=previous.time&&time-previous.time<=420&&
+      Math.hypot(x-previous.x,y-previous.y)<=(type==='touch'?24:12)){
+      reset();onOpen(route);return;
+    }
+    previous={id:route.id,x,y,type,time};onPick?.(route);
+  }
+  return {reset,tap};
+}
+
+export function mapTerrainPoints(data){
+  return [...data.allRoutes.flatMap(route=>route.points),...data.lifts.flatMap(lift=>lift.points),
+    ...data.landmarks.map(({x,z})=>[x,z])];
+}
+
+export function sampleMapPath(points,step=20){
+  const sampled=[points[0]];
+  for(let i=1;i<points.length;i++){
+    const [x,z]=points[i-1],[nx,nz]=points[i];
+    const steps=Math.ceil(Math.hypot(nx-x,nz-z)/step);
+    for(let j=1;j<steps;j++)sampled.push([x+(nx-x)*j/steps,z+(nz-z)*j/steps]);
+    if(steps)sampled.push(points[i]);
+  }
+  return sampled;
+}
+
+// Find the closest projected segment of each piste. Callers can veto the
+// hit if the rendered terrain occludes it. Iterate segments in screen space
+// so narrow pistes remain tappable regardless of zoom and viewing angle.
+export function nearestMapPiste(pistes,x,y,radius,visible=()=>true){
+  const candidates=[];
+  for(const {route,points} of pistes){
+    for(let i=1;i<points.length;i++){
+      const a=points[i-1],b=points[i],dx=b.x-a.x,dy=b.y-a.y;
+      if(x<Math.min(a.x,b.x)-radius||x>Math.max(a.x,b.x)+radius||y<Math.min(a.y,b.y)-radius||y>Math.max(a.y,b.y)+radius)continue;
+      const t=clamp(((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy||1),0,1);
+      const px=a.x+t*dx,py=a.y+t*dy,distance=(x-px)**2+(y-py)**2;
+      if(distance>radius**2)continue;
+      const depth=(a.z||0)+t*((b.z||0)-(a.z||0));
+      candidates.push({route,x:px,y:py,distance,depth});
+    }
+  }
+  candidates.sort((a,b)=>a.distance-b.distance||a.depth-b.depth);
+  return candidates.find(visible)?.route||null;
+}

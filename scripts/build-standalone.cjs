@@ -2,12 +2,13 @@ const fs=require('node:fs');
 const path=require('node:path');
 const project=process.cwd();
 const esbuild=require('node:module').createRequire(path.join(project,'package.json'))('esbuild');
-const [outDir,stamp,mode]=process.argv.slice(2);
-if(!outDir||!/^\d{8}_\d{6}$/.test(stamp)||mode&&mode!=='--stream-art')
-  throw Error('Expected output directory, YYYYMMDD_HHMMSS and optional --stream-art');
+const [outDir,stamp,...flags]=process.argv.slice(2);
+if(!outDir||!/^\d{8}_\d{6}$/.test(stamp)||flags.some(flag=>!['--stream-art','--open-map'].includes(flag)))
+  throw Error('Expected output directory, YYYYMMDD_HHMMSS and optional --stream-art / --open-map');
+const streamArt=flags.includes('--stream-art'),openMap=flags.includes('--open-map');
 fs.mkdirSync(outDir,{recursive:true});
 const read=p=>fs.readFileSync(path.join(project,p),'utf8');
-const outName='chongli-ridgeline_'+stamp+'.html';
+const outName=(openMap?'chongli-3d-trail-map_':'chongli-ridgeline_')+stamp+'.html';
 const cdn='https://qupfile.cloudvdn.com/'+outName;
 
 function replaceOne(source,pattern,replacement){
@@ -71,15 +72,19 @@ const singleFileAssets={
   const artFiles=[...Object.values(atlases),...Object.values(surfaces).flatMap(Object.values)],art=[];
   for(const file of artFiles){
     const bytes=fs.readFileSync(path.join('public',file));
-    if(mode==='--stream-art'){
+    if(streamArt){
       const name=file.replace('.webp','_'+stamp+'.webp');fs.writeFileSync(path.join(outDir,name),bytes,{flag:'wx'});
       table['groves/'+file]=['external',false,name];art.push(name);
     }else table['groves/'+file]=['image/webp',false,bytes.toString('base64')];
   }
   const lobby=replaceOne(read('src/lobby.css'),"url('/assets/art/landing-title.woff')",'url("'+lobbyUri('art/landing-title.woff')+'")');
-  const css=read('src/style.css')+'\n'+lobby;
+  const css=[read('src/style.css'),lobby,read('src/trail-map.css')].join('\n');
   const cssmin=await esbuild.transform(css,{loader:'css',minify:true,target:['safari16','chrome100']});
   let html=read('index.html').replace(/^\s*<meta property="og:image"[^>]+>/m,'').replace(/^\s*<link rel="preload" as="image"[^>]+>/m,'');
+  if(openMap){
+    html=replaceOne(html,'<html lang="zh-CN">','<html lang="zh-CN" data-start-panel="map">');
+    html=html.replace(/<title>[^<]*<\/title>/,'<title>万龙 × 云顶 · 3D 雪道图</title>');
+  }
   for(const key of ['art/ridgeline.webp','art/ridgeline-wide.webp'])html=replaceOne(html,'./assets/'+key,lobbyUri(key));
   html=replaceOne(html,'</head>','<!-- '+read('public/RidgeTitle-OFL.txt')+' -->\n</head>');
   html=html.replace(/(<link rel="canonical" href=")[^"]+/,(_,prefix)=>prefix+cdn);

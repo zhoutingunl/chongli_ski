@@ -1,5 +1,6 @@
 import {clamp,resortName,difficultyColor} from './mountain.js';
 import {resortBuildingPlaces} from './resort-buildings.js';
+import {mapPistes,mapResortPeaks,mapTapHandler,nearestMapPiste} from './piste-map-data.js';
 
 import {label as translated,t} from './language.js';
 
@@ -30,8 +31,11 @@ function contours(data,box,step=56) {
 }
 
 export class TrailMap {
-  constructor(canvas,data,mini=false,progress=null) {
+  constructor(canvas,data,mini=false,progress=null,{onPick,onOpen,onHover,onLandmarks}={}) {
     this.el=canvas; this.ctx=canvas.getContext('2d'); this.data=data; this.mini=mini;this.progress=progress;
+    this.pistes=onPick?mapPistes(data):[];this.taps=mapTapHandler(onPick,onOpen);this.onHover=onHover;
+    this.onLandmarks=onLandmarks;this.peaks=onLandmarks?mapResortPeaks(data,this.pistes):[];
+    this.controls=new AbortController();
     this.box=pisteBounds(data);
     this.buildingPlaces=mini?[]:resortBuildingPlaces(data.buildings);
     this.lines=data.contourLines ||= contours(data,this.box);
@@ -40,27 +44,50 @@ export class TrailMap {
     this.observer=new ResizeObserver(()=>this.draw()); this.observer.observe(canvas);
   }
   enablePan(){
-    const el=this.el, positions=()=>[...this.points.values()];
+    const el=this.el, positions=()=>[...this.points.values()],listen={signal:this.controls.signal};
+    const find=e=>{
+      if(!this.projected)return null;
+      const r=el.getBoundingClientRect();
+      return nearestMapPiste(this.projected,e.clientX-r.left,e.clientY-r.top,e.pointerType==='touch'?16:9);
+    };
+    const hover=route=>{el.classList.toggle('map-has-hit',!!route);this.onHover?.(route);};
     el.addEventListener('pointerdown',e=>{
-      el.setPointerCapture(e.pointerId);this.points.set(e.pointerId,[e.clientX,e.clientY]);
-    });
+      if(e.button!==0)return;
+      this.moved=!!this.points.size;if(this.moved)this.taps.reset();el.setPointerCapture(e.pointerId);this.points.set(e.pointerId,[e.clientX,e.clientY]);
+    },listen);
     el.addEventListener('pointermove',e=>{
       const old=this.points.get(e.pointerId);
-      if(!old)return;
+      if(!old){if(!this.points.size&&e.pointerType!=='touch')hover(find(e));return;}
+      if(!this.moved&&Math.hypot(e.clientX-old[0],e.clientY-old[1])<5)return;
+      this.moved=true;this.taps.reset();el.classList.add('map-dragging');hover(null);
       const before=positions(); this.points.set(e.pointerId,[e.clientX,e.clientY]);const after=positions();
       if(before.length===2){
         const distance=ps=>Math.hypot(ps[1][0]-ps[0][0],ps[1][1]-ps[0][1]);
         this.zoom=clamp(this.zoom*distance(after)/Math.max(1,distance(before)),0.85,4.5);
-      }else{
+      }else if(before.length===1){
         this.panX+=(e.clientX-old[0])/this.scale;this.panZ+=(e.clientY-old[1])/this.scale;
       }
       this.draw();
-    });
-    for(const type of ['pointerup','lostpointercapture','pointercancel'])el.addEventListener(type,e=>this.points.delete(e.pointerId));
-    el.addEventListener('wheel',e=>{e.preventDefault();this.changeZoom(e.deltaY>0?0.85:1.18);},{passive:false});
+    },listen);
+    function release(e){this.points.delete(e.pointerId);if(!this.points.size)el.classList.remove('map-dragging');}
+    el.addEventListener('pointerup',e=>{
+      const tap=this.points.has(e.pointerId)&&!this.moved;
+      release.call(this,e);if(tap)this.taps.tap(find(e),e);
+    },listen);
+    el.addEventListener('lostpointercapture',release.bind(this),listen);
+    el.addEventListener('pointercancel',e=>{this.taps.reset();release.call(this,e);},listen);
+    el.addEventListener('pointerleave',()=>hover(null),listen);
+    el.addEventListener('wheel',e=>{e.preventDefault();hover(null);this.changeZoom(e.deltaY>0?0.85:1.18);},{...listen,passive:false});
+    el.addEventListener('keydown',e=>{
+      const moves={ArrowLeft:[-28,0],ArrowRight:[28,0],ArrowUp:[0,-28],ArrowDown:[0,28]};
+      if(moves[e.key]&&this.scale){e.preventDefault();hover(null);this.panX+=moves[e.key][0]/this.scale;this.panZ+=moves[e.key][1]/this.scale;this.draw();}
+      else if(e.key==='+'||e.key==='='||e.key==='-'){e.preventDefault();hover(null);this.changeZoom(e.key==='-'?.8:1.25);}
+      else if(e.key==='Home'){e.preventDefault();hover(null);this.reset();}
+    },listen);
   }
-  changeZoom(factor){this.zoom=clamp(this.zoom*factor,0.85,4.5);this.draw();}
-  reset(){this.zoom=1;this.panX=this.panZ=0;this.draw();}
+  destroy(){this.observer.disconnect();this.controls.abort();}
+  changeZoom(factor){this.taps.reset();this.zoom=clamp(this.zoom*factor,0.85,4.5);this.draw();}
+  reset(){this.taps.reset();this.zoom=1;this.panX=this.panZ=0;this.draw();}
   select(route,position){this.route=route;this.position=position;this.draw();}
   draw(){
     const {el,ctx:c,box:b,mini}=this;
@@ -73,6 +100,7 @@ export class TrailMap {
     this.scale=s;
     const cx=(b.minX+b.maxX)/2-this.panX,cz=(b.minZ+b.maxZ)/2-this.panZ;
     const px=x=>(x-cx)*s+w/2,pz=z=>(z-cz)*s+h/2;
+    if(this.pistes?.length)this.projected=this.pistes.map(({route,points})=>({route,points:points.map(([x,z])=>({x:px(x),y:pz(z)}))}));
     function line(points){c.moveTo(px(points[0][0]),pz(points[0][1]));for(let i=1;i<points.length;i++)c.lineTo(px(points[i][0]),pz(points[i][1]));}
     c.lineJoin='round';c.lineCap='round';
     c.strokeStyle=mini?'rgba(212,232,232,.17)':'rgba(174,198,195,.22)';c.lineWidth=mini?.64:.8;c.beginPath();
@@ -107,7 +135,11 @@ export class TrailMap {
         c.fillStyle='#eed29c';c.beginPath();c.arc(px(point[0]),pz(point[1]),mini?2.4:4,0,Math.PI*2);c.fill();
       }
     }
-    const points=this.data.landmarks.filter(l=>l.kind==='hall'||(!mini&&l.kind==='lodge'));
+    this.onLandmarks?.(this.peaks.map(({id,x,z})=>{
+      const a=px(x),b=pz(z);
+      return {id,x:a,y:b,visible:a>34&&a<w-34&&b>25&&b<h-36,offset:0};
+    }));
+    const points=this.onLandmarks?[]:this.data.landmarks.filter(l=>l.kind==='hall'||(!mini&&l.kind==='lodge'));
     const occupied=[];
     for(const l of points){
       const x=px(l.x),z=pz(l.z),base=l.kind==='hall';
@@ -123,7 +155,7 @@ export class TrailMap {
       const tw=c.measureText(label).width,left=c.textAlign==='right'?tx-tw:tx;
       occupied.push([left-3,ty-fontSize*.55,left+tw+3,ty+fontSize*.55]);
     }
-    if(!mini){
+    if(!mini&&!this.onLandmarks){
       c.font='11px "PingFang SC","Microsoft YaHei",sans-serif';c.textBaseline='middle';
       for(const l of this.buildingPlaces){
         const x=px(l.x),z=pz(l.z);

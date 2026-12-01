@@ -128,7 +128,7 @@ try{
   // Fullscreen is controlled by the container. Keep its element for common text setup.
   html=html.replace('<div class="top-tools">','<div class="top-tools"><button data-act="fullscreen" hidden disabled></button>');
   await writeFile(path.join(stage,'index.html'),html);
-  const styles=(await source('src/style.css'))+'\n'+(await source('src/lobby.css'));
+  const styles=(await Promise.all(['src/style.css','src/lobby.css','src/trail-map.css'].map(source))).join('\n');
   const license=await source('public/RidgeTitle-OFL.txt');
   await writeFile(path.join(stage,'app.css'),'/*! '+license+' */\n'+adaptStyle(styles,await source('src/xhs/container.css')));
   const compatibility=await source('src/xhs/compat.js');

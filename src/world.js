@@ -553,7 +553,8 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     const poseHeading=baseTurn?sim.heading:wrap(baseBearing+lookYaw),requested=Number.isFinite(routeHeading)?routeHeading:wrap(poseHeading+turn);
     const facingFork=sim.junctions[0]?.index===0&&Math.abs(wrap(poseHeading-sim.heading))>.35;
     const guide=station.guide;
-    const route=station.trailhead&&!turn&&!facingFork?sim.route:navigation.departure(station.side,sim.x,sim.z,requested,preferred,guide);
+    const keepTrail=station.trailhead&&(preferred===sim.route.id||!turn&&!facingFork);
+    const route=keepTrail?sim.route:navigation.departure(station.side,sim.x,sim.z,requested,preferred,guide);
     if(!route)return null;
     const wasHead=opts.view==='first',oldPitch=headPitch,oldLookPitch=lookPitch;
     resetScene(route,true);sim.upperGuide=guide;environment();

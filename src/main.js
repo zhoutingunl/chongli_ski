@@ -3,10 +3,12 @@ import {avatarGear,companionFor,companionIds} from './pet-config.js';
 import {portraitControls} from './portrait-controls.js';
 import './style.css';
 import './lobby.css';
+import './trail-map.css';
 import {artScenes} from './scenery.js';
 import {glyph,emblem,viewNames,viewPicture} from './icons.js';
-import {loadMountain,clamp,resortName,formatTime,difficultyName} from './mountain.js';
+import {loadMountain,clamp,resortName,formatTime,difficultyName,namedTrailhead} from './mountain.js';
 import {TrailMap} from './map.js';
+import {mapElevationScale,mapResortColors,mapResortPeaks,mapRouteSide} from './piste-map-data.js';
 import {changeMapSort,defaultMapSort,mapSortFields,mapTravelActions,sortedMapRoutes} from './map-routes.js';
 import {canRecordGame,recordGame,captureGameAudio,GAME_CLIP_SECONDS} from './game-recording.js';
 import {appleMobile,canShareVideo,shareVideoFile} from './web-video-export.js';
@@ -361,8 +363,54 @@ function hudVisible(show){
     look.innerHTML=[['wide',label('全景')],['lodge',lodge],['lift',label('索道站')],['valley',t('望群山','Ridgeline')]].map(([key,txt])=>choice('look',key,txt,world.station.view)).join('');
   }
 }
-function discardMap(){if(large){large.observer.disconnect();large=null;}}
+function discardMap(){large?.destroy();large=null;}
+function highlightedMapRoute(){
+  return (screen==='home'&&!mapPicked||screen==='summit'&&!summitChoice)?null:panelRoute();
+}
+function mountMap(stage){
+  const active=()=>stage.isConnected&&page==='map';
+  const compass=stage.querySelector('.map-compass-needle'),hint=stage.querySelector('.map-stage-kicker');
+  const tooltip=stage.querySelector('.map-hover');
+  const landmarks=new Map([...stage.querySelectorAll('[data-map-landmark]')].map(el=>[el.dataset.mapLandmark,el]));
+  function placeLandmarks(projected){
+    for(const {id,x,y,visible,offset} of projected){
+      const el=landmarks.get(id);if(!el)continue;
+      el.hidden=!visible;if(visible){el.style.left=x+'px';el.style.top=y+'px';el.style.setProperty('--peak-offset',offset+'px');}
+    }
+  }
+  const onPick=route=>{if(active()&&!busy)setChoice('route',route.id,true);};
+  const onOpen=route=>{if(active()&&!busy)goToMapTrailhead(route);};
+  const onHover=route=>{
+    tooltip.hidden=!route;
+    tooltip.textContent=route?label(route.name):'';
+  };
+  function ready(mode,map){
+    large=map;stage.dataset.mapMode=mode;
+    hint.textContent=mode==='3d'?t('高差放大 ×','RELIEF ×')+mapElevationScale:t('平面雪道图','FLAT TRAIL MAP');
+    stage.querySelector('.map-loading').hidden=true;
+    const help=$('#map-help');
+    help.textContent=(mode==='3d'?t('拖动旋转','Drag to orbit'):t('拖动平移','Drag to pan'))+
+      t(' · 滚轮或双指缩放 · 单点选道，连续点两次直达起点',' · Scroll or pinch to zoom · Tap to select, double-tap to go to the trailhead');
+    map.select(highlightedMapRoute(),inWorld()?world.sim:null);
+  }
+  function fallback(){
+    if(!active()||stage.dataset.mapMode==='2d')return;
+    discardMap();onHover(null);compass.style.transform='';
+    for(const el of landmarks.values())el.hidden=true;
+    const old=stage.querySelector('canvas'),canvas=old.cloneNode(false),focused=old===document.activeElement;
+    old.replaceWith(canvas);if(focused)canvas.focus({preventScroll:true});
+    canvas.setAttribute('aria-label',t('平面雪道图，方向键平移，正负号缩放；键盘选道请使用雪道目录。','Flat trail map. Arrow keys pan, plus and minus zoom. Use the trail list to select a trail with the keyboard.'));
+    stage.querySelector('.map-resort-key').hidden=true;
+    ready('2d',new TrailMap(canvas,data,false,pisteProgress,{onPick,onOpen,onHover,onLandmarks:placeLandmarks}));
+  }
+  import('./mountain-map.js').then(({createMountainMap})=>{
+    if(!active())return;
+    ready('3d',createMountainMap(stage.querySelector('canvas'),data,pisteProgress,{onPick,onOpen,onHover,onLandmarks:placeLandmarks,
+      onBearing:angle=>{compass.style.transform='rotate('+angle+'deg)';},onFallback:fallback}));
+  }).catch(fallback);
+}
 async function begin(id,flat=false,atHead=false){
+  // At a named map trailhead, use the actual painted piste rather than an approach.
   portraits.hide();
   if(busy)return;checkpoint();busy=true;restoreRequested=false;activateAudio();
   if(prefs.tilt&&!tilt.enabled)enableTilt();
@@ -387,11 +435,20 @@ async function begin(id,flat=false,atHead=false){
     }
     discardMap();page='';$('#overlay').hidden=true;routeId=route.id;
     recorded=false;screen=atHead?'trailhead':'summit';summitChoice='';tray=false;clearInputs();
-    if(atHead)world.trailhead(route);else world.stage(route);
+    if(atHead)world.trailhead(namedTrailhead(route,data));else world.stage(route);
     hudVisible(true);paintHUD();world.graphics();refreshMusic();
     if(restoreRequested||document.hidden)openPanel('view');
   }catch(e){console.error(e);openPanel('error');}
   finally{busy=false;$('#loading').hidden=true;}
+}
+function goToMapTrailhead(route){
+  if(screen==='home'){
+    sharedRouteId=null;chosenSetup.resort=prefs.resort=route.resort;save();
+    return begin(route.id,false,true);
+  }
+  if(!world)return;
+  closePanel();routeId=route.id;screen='trailhead';summitChoice='';tray=false;recorded=false;
+  clearInputs();world.trailhead(namedTrailhead(route,data));hudVisible(true);paintHUD();refreshMusic();
 }
 function launch(route){
   discardMap();page='';$('#overlay').hidden=true;routeId=route.id;
@@ -415,7 +472,10 @@ function continueDescent(line=baseExitLine){
 function beginDirection(direction){
   if(screen==='base'&&(direction==='up'||direction===baseExitDirection))return continueDescent();
   const departing=watching();
-  if(departing&&!pushOff(direction))return false;
+  if(departing){
+    const started=screen==='trailhead'?pushOff('up',world.sim.route.id,world.sim.heading):pushOff(direction);
+    if(!started)return false;
+  }
   if(screen!=='run')return false;
   if(!departing&&direction==='up'&&world.sim.speed<1&&world.looking)world.pushTowardsView();
   // Backward on the stationary pad chooses the outlet behind the rider.
@@ -605,12 +665,12 @@ function openPanel(k){
   if(k==='map'&&previousPage!=='map')mapId=(screen==='summit'&&summitChoice)||world?.sim.route?.id||routeId;
   if(k==='map'&&screen==='home')mapId=routeId;
   if(k==='map'&&previousPage!=='map'){
-    const r=panelRoute();mapRegion=r?.catalogResort||r?.resort||prefs.resort;mapPicked=false;clearedMarks=null;
+    mapRegion='all';mapPicked=false;clearedMarks=null;
   }
   $('#overlay').classList.toggle('lobby-fitting',screen==='home'&&['rider','companion','environment'].includes(k));
   $('#overlay').classList.toggle('scoreboard-page',k==='records');
   $('#overlay').hidden=false;$('#overlay').setAttribute('role','dialog');$('#overlay').setAttribute('aria-modal','true');
-  $('#overlay').setAttribute('aria-label',k==='rider'?t('滑雪装扮','Ski outfit'):k==='companion'?label('伴滑'):k==='environment'?label('环境'):label('设置'));
+  $('#overlay').setAttribute('aria-label',k==='rider'?t('滑雪装扮','Ski outfit'):k==='companion'?label('伴滑'):k==='environment'?label('环境'):k==='map'?label('雪场地图'):label('设置'));
   $('#hud').hidden=true;$('#pause-nav').innerHTML=navMarkup();renderPanel();
   if(k==='records')rankings.load(recordTab);
   if(!previousPage)$('#panel button')?.focus({preventScroll:true});
@@ -640,16 +700,31 @@ function renderPanel(keep=false){
   }else if(page==='companion'){
     p.innerHTML=companionRoom();
   }else if(page==='map'){
-    const r=panelRoute(),side=mapRegion||r.resort,visited=t('已滑过','Skied');
-    const regions=seg('mapRegion',[['wanlong',resort('wanlong')],['genting',resort('genting')]],side);
+    discardMap();
+    const visited=t('已滑过','Skied');
+    const regions=seg('mapRegion',[['all',t('全部','All')],['wanlong',resort('wanlong')],['genting',resort('genting')]],mapRegion);
+    const landmarks=mapResortPeaks(data).map(p=>
+      '<span class="map-landmark" data-map-landmark="'+p.id+'" style="--zone:'+mapResortColors[p.side]+'" aria-label="'+
+      t(resort(p.side)+'最高海拔',resort(p.side)+' maximum elevation')+' '+Math.round(p.elevation)+' m" hidden><b>'+Math.round(p.elevation)+' m</b></span>').join('');
+    const zoneKey='<div class="map-resort-key" aria-label="'+t('雪场区域颜色','Resort area colours')+'">'+Object.entries(mapResortColors).map(([side,color])=>
+      '<span style="--zone:'+color+'"><i></i>'+resort(side)+'</span>').join('')+'</div>';
     const sortTabs=mapSortFields.map(by=>'<button data-choice="mapSort" data-value="'+by+'"></button>').join('');
+    const grades=['easy','intermediate','advanced','expert'].filter(d=>d!=='expert'||data.allRoutes.some(r=>r.difficulty===d));
+    const legend=grades.map(d=>'<span><i class="grade-'+d+'"></i>'+label(difficultyName[d])+'</span>').join('')+
+      '<span><i class="piste-ink">✓</i>'+visited+'</span>';
+    const controls=[['zoom-out','minus',t('缩小','Zoom out')],['recenter','compass',t('复位','Reset map')],['zoom-in','plus',t('放大','Zoom in')]];
     p.innerHTML=heading('TRAIL MAP','双雪场',label('雪场地图'))+
-      '<div class="map-regions">'+regions+'<p class="piste-progress"></p></div>'+
-      '<div class="map-order"><div class="map-sort-tabs" role="group" aria-label="'+t('雪道排序','Sort trails')+'">'+sortTabs+'</div>'+button('clear-marks','','map-clear')+'</div>'+
-      '<div class="map-layout"><div class="map-stage"><canvas id="large-map" aria-label="'+t('万龙与云顶雪道图，可拖动和缩放','Wanlong and Genting trail map. Drag or zoom.')+'"></canvas><span class="north">N ↑</span><span class="map-legend"><i></i>'+label('初级')+' <i></i>'+label('中级')+' <i></i>'+label('高级')+' <i class="piste-ink"></i>'+visited+'</span><div class="map-zoom">'+button('zoom-out',glyph('minus'))+button('recenter',glyph('compass'))+button('zoom-in',glyph('plus'))+'</div></div><div class="route-list"></div></div><div class="map-action" id="map-action"></div><div class="map-attribution">'+(isMiniTool?'© OpenStreetMap contributors · ODbL':'<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>')+' · Mapzen / USGS</div>';
-    paintMapList();
-    $$('.map-zoom button').forEach((b,i)=>b.setAttribute('aria-label',[t('缩小','Zoom out'),t('复位','Reset map'),t('放大','Zoom in')][i]));
-    large=new TrailMap($('#large-map'),data,false,pisteProgress);large.select(screen==='summit'&&!summitChoice?null:r,inWorld()?world.sim:null);mapAction();
+      '<div class="map-regions">'+regions+'<p class="piste-progress"></p>'+button('clear-marks','','map-clear')+'</div>'+
+      '<div class="map-layout"><div class="map-stage" data-map-mode="loading">'+
+      '<canvas id="large-map" tabindex="0" aria-label="'+t('雪山模型，方向键旋转，正负号缩放；键盘选道请使用雪道目录。','Mountain map. Arrow keys orbit, plus and minus zoom. Use the trail list to select a trail with the keyboard.')+'"></canvas>'+
+      '<div class="map-stage-flag"><span aria-hidden="true">'+glyph('snow',22)+'</span><div><strong>'+resort('wanlong')+' × '+resort('genting')+'</strong><small class="map-stage-kicker">'+t('一座山 · 两个雪场','ONE MOUNTAIN · TWO RESORTS')+'</small></div></div>'+zoneKey+landmarks+
+      '<span class="map-compass" aria-hidden="true"><span>N</span><i class="map-compass-needle">↑</i></span>'+
+      '<div class="map-loading" role="status">'+t('正在搭建雪山…','Building the mountain…')+'</div><div class="map-hover" hidden></div>'+
+      '<div class="map-tools"><span class="map-legend">'+legend+'</span><div class="map-zoom">'+controls.map(([act,icon,name])=>'<button data-act="'+act+'" aria-label="'+name+'" title="'+name+'">'+glyph(icon)+'</button>').join('')+'</div></div></div>'+
+      '<div class="map-action" id="map-action"></div>'+
+      '<section class="map-route-panel" aria-label="'+t('雪道目录','Trail directory')+'"><div class="map-order"><h3>'+t('雪道目录','Trail directory')+'</h3><div class="map-sort-tabs" role="group" aria-label="'+t('雪道排序','Sort trails')+'">'+sortTabs+'</div></div><div class="route-list"></div></section></div>'+
+      '<div class="map-foot"><span id="map-help"></span><span class="map-attribution">'+(isMiniTool?'© OpenStreetMap contributors · ODbL':'<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>')+' · Mapzen / USGS</span></div>';
+    paintMapList();mapAction();mountMap($('.map-stage'));
   }else if(page==='records'){
     for(const nav of $$('#home [data-act="records"], #pause-nav [data-act="records"]'))nav.textContent=rankings.title();
     p.innerHTML=rankings.html(recordTab,activityTotals(activity,pisteProgress.publicPistes));
@@ -679,20 +754,22 @@ function paintMapList(){
     const visited=order.descending?t('已滑优先','Skied first'):t('未滑优先','Unskied first');
     tab.textContent=active?(key==='visited'?visited:names[key])+(order.descending?' ↓':' ↑'):names[key];
   }
-  const {ridden,total}=pisteProgress.totals(mapRegion),visited=t('已滑过','Skied');
+  const filter=mapRegion==='all'?null:mapRegion;
+  const {ridden,total}=pisteProgress.totals(filter),visited=t('已滑过','Skied');
+  for(const button of $$('.map-regions [data-choice="mapRegion"]'))button.setAttribute('aria-pressed',String(button.dataset.value===mapRegion));
   $('.piste-progress').innerHTML=visited+' <b>'+ridden+' / '+total+'</b> '+t('条雪道','pistes');
   const clear=$('[data-act="clear-marks"]');
   clear.textContent=clearedMarks?t('撤销清除','Undo clear'):t('清除双雪场标记','Clear both resorts’ marks');
   clear.disabled=!clearedMarks&&!pisteProgress.completed.size;
-  const routes=data.allRoutes.filter(r=>(r.catalogResort||r.resort)===mapRegion);
+  const routes=filter?data.allRoutes.filter(r=>mapRouteSide(r)===filter):data.allRoutes;
+  const selectedId=highlightedMapRoute()?.id;
   const ordered=sortedMapRoutes(routes,pisteProgress,order,prefs.language);
   $('.route-list').innerHTML=ordered.map(r=>{
     const progress=pisteProgress.forRoute(r);
     const mark=progress.ridden===progress.total?glyph('check',12)+visited:visited+' '+progress.ridden+'/'+progress.total;
     const badge=progress.ridden?'<small class="piste-badge">'+mark+'</small>':'';
-    const selected=r.id===mapId&&(screen!=='summit'||!!summitChoice);
     const region=resort(r.resort)+(r.resort!==r.destination?' → '+resort(r.destination):'');
-    return '<button class="route-choice" data-choice="route" data-value="'+r.id+'" aria-pressed="'+selected+'"><b>'+label(r.name)+badge+'</b><span>'+region+' · '+km(r.pisteDistance??r.length)+' · ↓ '+r.pisteDrop+' m</span></button>';
+    return '<button class="route-choice" data-choice="route" data-value="'+r.id+'" aria-pressed="'+(r.id===selectedId)+'"><i class="route-dot grade-'+r.difficulty+'" aria-hidden="true"></i><div><b>'+label(r.name)+badge+'</b><span>'+label(difficultyName[r.difficulty])+' · '+(!filter||r.resort!==r.destination?region+' · ':'')+km(r.pisteDistance??r.length)+' · ↓ '+r.pisteDrop+' m</span></div></button>';
   }).join('');
 }
 function resetMapMarks(){
@@ -707,9 +784,10 @@ function resetMapMarks(){
     clearTimeout(discoveryTimer);discoveryTimer=undefined;discoveryQueue.length=0;$('#piste-discovery').hidden=true;
     announce(t('已清除双雪场的已滑过标记','Cleared skied marks at both resorts'));
   }
-  store(pisteKey,pisteProgress.snapshot());large?.draw();paintMapList();scheduleCloud(100);
+  store(pisteKey,pisteProgress.snapshot());large?.draw();paintMapList();mapAction();scheduleCloud(100);
 }
 function currentMapActions(){
+  if(screen==='home'&&!mapPicked)return ['choose'];
   const r=panelRoute(),summitExit=screen==='summit'&&r.resort===world.station.side&&Number.isFinite(world.summitHeading(r.id));
   return mapTravelActions(screen,mapPicked||(screen==='summit'&&!!summitChoice),r,world?.sim,summitExit);
 }
@@ -721,21 +799,38 @@ function mapAction(){
   const ready=primary!=='choose';
   const survey=r.geometrySource==='resort-diagram'?t(' · 雪场图估绘',' · Traced from resort map'):r.geometrySource==='shared-alignment'?t(' · 共用雪道段',' · Shared piste section'):'';
   const course=r.pisteDistance?t(' · 滑至终点 ',' · Through to finish ')+km(r.length):'';
-  $('#map-action').innerHTML='<button class="launch" data-act="apply-route" '+(ready?'':'disabled')+'>'+text[primary]+'</button>'+
-    (other?button('join-map-route',text[other],'quiet-button'):'')+
-    (ready?'<span class="fine">'+label(difficultyName[r.difficulty])+t(' · 垂降 ',' · Drop ')+r.pisteDrop+' m'+course+survey+'</span>':'');
+  const selected=highlightedMapRoute(),{ridden,total}=selected?pisteProgress.forRoute(selected):{ridden:0,total:0};
+  const mark=ridden?' · '+(ridden===total?'✓ ':'')+t('已滑过','Skied')+(ridden<total?' '+ridden+'/'+total:''):'';
+  const name=selected?label(selected.name):t('点模型上的雪道，或从目录选择','Tap a trail on the model or choose from the list');
+  $('#map-action').innerHTML='<div class="map-selection" aria-live="polite"><small>'+t('当前选线','SELECTED TRAIL')+'</small><strong class="map-selected-name"></strong>'+
+    (selected?'<span class="fine">'+label(difficultyName[r.difficulty])+t(' · 垂降 ',' · Drop ')+r.pisteDrop+' m'+mark+course+survey+'</span>':'')+'</div>'+
+    '<div class="map-travel"><button class="launch" data-act="apply-route" '+(ready?'':'disabled')+'>'+text[primary]+'</button>'+
+    (other?button('join-map-route',text[other],'quiet-button'):'')+'</div>';
+  $('.map-selected-name').textContent=name;
 }
-function setChoice(kind,v){
+function setChoice(kind,v,fromMap=false){
   if(kind==='mapSort'){
     prefs.mapSort=changeMapSort(prefs.mapSort||defaultMapSort,v);save();paintMapList();$('.route-list').scrollTop=0;return;
   }
-  if(kind==='mapRegion'){mapRegion=v;mapId=v+'-classic';summitChoice='';mapPicked=false;discardMap();renderPanel(true);return;}
+  if(kind==='mapRegion'){
+    if(v===mapRegion)return;
+    mapRegion=v;paintMapList();$('.route-list').scrollTop=0;return;
+  }
   if(kind==='look'){world.lookAroundStation(v);hudVisible(true);paintHUD();return;}
   if(kind==='recordTab'){if(v==='distance'||v==='explored'){recordTab=v;renderPanel();rankings.load(v);}return;}
   if(kind==='route'){
     mapId=v;mapPicked=true;if(screen==='summit')summitChoice=v;
-    for(const el of $$('.route-choice'))el.setAttribute('aria-pressed',String(el.dataset.value===v));
-    large?.select(panelRoute(),inWorld()?world.sim:null);mapAction();return;
+    const route=panelRoute(),side=mapRouteSide(route);
+    if(fromMap&&mapRegion!=='all'&&mapRegion!==side){mapRegion=side;paintMapList();}
+    for(const el of $$('.route-choice')){
+      const active=el.dataset.value===v;
+      el.setAttribute('aria-pressed',String(active));
+      if(active&&fromMap){
+        const list=el.parentElement,top=el.offsetTop;
+        if(top<list.scrollTop||top+el.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=top;
+      }
+    }
+    large?.select(route,inWorld()?world.sim:null);mapAction();return;
   }
   if(kind==='companionId'){
     if(v!=='off'&&!companionFor(v))return;
@@ -815,7 +910,7 @@ async function syncCloud(interactive){
       pisteProgress?.merge(merged);
       store(pisteKey,pisteProgress?.snapshot()||readPisteMarks(merged));
       if(clearedMarks&&clearedMarks.pistesResetAt!==merged.pistesResetAt)clearedMarks=null;
-      if(page==='map'){large?.draw();paintMapList();}
+      if(page==='map'){large?.draw();paintMapList();mapAction();}
     }
     if((screen==='base'||screen==='lift')&&!page)hudVisible(true);
     const mineOnly=activity.devices[device];
@@ -1068,18 +1163,11 @@ function action(a){
     const r=panelRoute(),mode=currentMapActions()[a==='apply-route'?0:1];
     if(!mode||mode==='choose')return;
     if(mode==='resume')return closePanel();
-    if(screen==='home'){
-      sharedRouteId=null;chosenSetup.resort=prefs.resort=r.resort;save();
-      return begin(r.id,false,true);
-    }
     if(mode==='summit'){
       const heading=world.summitHeading(r.id);closePanel();pushOff('up',r.id,heading);
     }
     else if(mode==='join'||mode==='junction'){if(world.sim.switchRoute(r)){closePanel();paintHUD();}}
-    else {
-      closePanel();routeId=r.id;screen='trailhead';tray=false;recorded=false;
-      clearInputs();world.trailhead(r);hudVisible(true);paintHUD();refreshMusic();
-    }
+    else return goToMapTrailhead(r);
     return;
   }
   if(a==='zoom-in'||a==='zoom-out'){large?.changeZoom(a==='zoom-in'?1.24:.82);return;}
@@ -1117,6 +1205,12 @@ document.addEventListener('click',e=>{
   else if(b.dataset.choice)setChoice(b.dataset.choice,b.dataset.value);
   else if(b.dataset.act)action(b.dataset.act);
   else if(b.dataset.hold==='jump'&&e.detail===0&&screen==='run'&&!page)world.sim.jump();
+});
+document.addEventListener('dblclick',e=>{
+  const choice=e.target.closest('.route-choice');
+  if(!choice||busy||booting||page!=='map')return;
+  const route=data.allRoutes.find(r=>r.id===choice.dataset.value);
+  if(route)goToMapTrailhead(route);
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='music-volume'){prefs.volume=Number(e.target.value);$('#volume-readout').textContent=prefs.volume+'%';refreshMusic();save();}
@@ -1253,6 +1347,7 @@ function finishBoot(){
   if(sharedRouteId)ensureData().then(()=>{const r=data.allRoutes.find(r=>r.id===sharedRouteId);
     if(r){routeId=r.id;prefs.resort=r.resort;homeChoices();}
   }).catch(()=>{});
+  if(document.documentElement.dataset.startPanel==='map')openPanel('map');
 }
 const platformReady=initializePlatform([prefKey,recordKey,pisteKey,videoKey,activityKey,deviceKey,rankSubmissionKey],stage=>{
   announce(stage==='read'?t('无法读取存档，本次仍可滑行','Saved data unavailable. You can still ski.'):

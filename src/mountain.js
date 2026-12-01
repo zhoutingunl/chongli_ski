@@ -211,6 +211,18 @@ export class SkiRoute {
   }
 }
 
+// A catalogue route may begin with a shared approach. An explicit map
+// departure starts at the named piste but retains its downhill runout.
+export function namedTrailhead(route,data){
+  const start=route.primaryStartIndex??0;
+  if(start<=0||start>=route.points.length-1)return route;
+  const legs=route.legs.filter(l=>l.endIndex>start).map(l=>({...l,startIndex:Math.max(0,l.startIndex-start),endIndex:l.endIndex-start}));
+  const line=new SkiRoute({...route,points:route.points.slice(start),legs,trailIds:[...new Set(legs.map(l=>l.trailId))],
+    primaryStartIndex:0,primaryEndIndex:route.primaryEndIndex-start,approach:null},data);
+  line.distance=Math.round(line.length);line.drop=Math.round(line.startHeight-line.endHeight);
+  return line;
+}
+
 let pending;
 export function prepareMountain(raw){
   const field=new HeightField(raw);
