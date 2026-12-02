@@ -1,4 +1,5 @@
 import {activityBoards,rankScore,rankValue} from './ski-engagement.js';
+import {isDouyin} from './edition.js';
 import {engagementAvailable,publicRank,publicRanks,submitRankScore,read,store} from './platform.js';
 import {glyph} from './icons.js';
 import {button} from './settings.js';
@@ -122,7 +123,7 @@ export function createRankings(redraw,visibleTab){
       else body+='<div class="ski-board-empty" role="status">'+(data?.error?t('暂时读不到公开榜。','Rankings are unavailable right now.'):
         data?.rows?t('还没有玩家上榜。','No skiers ranked yet.'):t('正在读取公开榜…','Loading rankings…'))+
         (data?.error?button('rank-retry',t('重试','Retry'),'setting-pill'):'')+'</div>';
-    }else body+='<div class="ski-board-empty">'+t('公开榜在支持排行榜的小红书小工具里查看。这里显示你的滑行记录。','Public rankings are available in supported Xiaohongshu mini-tools. Your records are shown here.')+'</div>';
+    }else body+='<div class="ski-board-empty">'+(isDouyin?'仅显示本机记录，不上传成绩。':t('公开榜在支持排行榜的小红书小工具里查看。这里显示你的滑行记录。','Public rankings are available in supported Xiaohongshu mini-tools. Your records are shown here.'))+'</div>';
     body+='<div class="ski-board-own"><span>'+t('我的成绩','My score')+(publicMode?'<small>'+rank+'</small>':'')+'</span><strong>'+display(tab,val)+'</strong></div>';
     if(publicMode){
       const status=updates.has(tab)?t('正在同步公开榜成绩…','Syncing your public score…'):

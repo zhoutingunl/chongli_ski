@@ -4,6 +4,7 @@ import {artScenes} from './scenery.js';
 import {tracks} from './music.js';
 import {t,label} from './language.js';
 import {isMiniTool,motionSupported} from './platform.js';
+import {isDouyin} from './edition.js';
 import {version} from '../package.json';
 
 export const button=(action,content,cls='')=>'<button class="'+cls+'" data-act="'+action+'">'+content+'</button>';
@@ -11,7 +12,7 @@ export const choice=(kind,id,txt,selected,icon='')=>'<button data-choice="'+kind
 export const seg=(kind,list,selected)=>'<div class="segments">'+list.map(([key,name,ic])=>choice(kind,key,label(name),selected,ic)).join('')+'</div>';
 export const row=(name,control,desc='')=>'<div class="settings-row"><div><b>'+name+'</b>'+(desc?'<small>'+desc+'</small>':'')+'</div>'+control+'</div>';
 export function heading(en,cn,title=''){
-  const text=t(en+' · '+cn,en);
+  const text=isDouyin?cn:t(en+' · '+cn,en);
   return '<div class="panel-head"><div><span class="panel-kicker">'+text+'</span>'+(title?'<h2 class="panel-title">'+title+'</h2>':'')+'</div><button class="icon-disc" data-act="close-panel" aria-label="'+t('关闭','Close')+'">'+glyph('close',18)+'</button></div>';
 }
 const icons={auto:'auto',day:'sun',noon:'noon',evening:'evening',sunset:'dusk',twilight:'twilight',night:'night',aurora:'aurora',dawn:'dawn',clear:'sun',light:'snow',heavy:'heavy'};
@@ -42,7 +43,7 @@ export function settingsPanel(prefs,song,sources){
   }).join('');
   return heading('SETTINGS','设置')+'<div class="settings-tools">'+
     pill('sound',t('声音 '+(prefs.sound?'开':'关'),'Sound '+(prefs.sound?'on':'off')),prefs.sound)+
-    button('language',t('English','中文'),'setting-pill')+button('quality',t('画质 ','Quality · ')+label({auto:'自动',lite:'流畅',high:'精细'}[prefs.quality]),'setting-pill')+button('environment',label('环境'),'setting-pill')+button('companion',label('伴滑'),'setting-pill')+'</div>'+
+    (isDouyin?'':button('language',t('English','中文'),'setting-pill'))+button('quality',t('画质 ','Quality · ')+label({auto:'自动',lite:'流畅',high:'精细'}[prefs.quality]),'setting-pill')+button('environment',label('环境'),'setting-pill')+button('companion',label('伴滑'),'setting-pill')+'</div>'+
     '<div class="music-head"><span>'+t('背景音乐','Background music')+'</span><div>'+pill('follow-music',t('随环境切换','Follow environment'),prefs.followMusic)+pill('music',t('音乐 '+(prefs.music?'开':'关'),'Music '+(prefs.music?'on':'off')),prefs.music)+'</div></div><div class="track-grid">'+musicGrid+'</div>'+
     '<div class="music-mix"><div><p id="now-playing">'+(prefs.music?t('正在播放 · ','Playing · '):t('已静音 · ','Muted · '))+t(song.name,song.en)+' / '+song.bpm+' BPM</p><small>'+t('点选曲目固定播放，或随环境切换。','Pick a track to keep it, or follow the environment.')+'</small></div><label for="music-volume">'+t('音乐音量','Music volume')+' <input id="music-volume" type="range" min="0" max="100" value="'+prefs.volume+'"> <output id="volume-readout">'+prefs.volume+'%</output></label></div>'+
     '<details class="settings-detail"><summary>'+t('滑行设置','Riding options')+'</summary>'+row(t('循线辅助','Trail assist'),seg('assist',[['on','开启'],['off','关闭']],prefs.assist?'on':'off'),t('松手约 3 秒后沿雪道自动回转，手动操作可随时接管。','Release the controls for about 3 seconds to link turns along the piste. Steer any time to take over.'))+

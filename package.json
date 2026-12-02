@@ -9,6 +9,7 @@
     "build": "vite build",
     "release": "node scripts/release.mjs",
     "release:xhs": "node scripts/build-xiaohongshu.mjs",
+    "release:douyin": "node scripts/build-douyin.mjs",
     "preview": "vite preview --host 0.0.0.0",
     "test:browser": "python3 scripts/browser-tests/run.py"
   },
