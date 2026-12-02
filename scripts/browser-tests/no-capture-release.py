@@ -55,6 +55,8 @@ def verify(browser,url,native,out):
     previous=pov.get_attribute('aria-pressed')
     pov.tap()
     assert previous!=pov.get_attribute('aria-pressed')
+    # Summit viewing hides the riding controls until the skier pushes off.
+    hud.locator('[data-drive=up]').tap()
     view=hud.locator('#pov-label')
     previous=view.inner_text()
     hud.locator('#view-shortcut').tap()
