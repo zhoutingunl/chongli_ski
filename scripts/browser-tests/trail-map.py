@@ -37,11 +37,12 @@ def observe_map(page):
         original = json.dumps(url + ('&' if '?' in url else '?') + 'trail-map-original=1')
         route.fulfill(content_type='application/javascript', body=f'''
             export * from {original};
-            import {{ createMountainMap as create, mapTrailColors }} from {original};
+            import {{ createMountainMap as create }} from {original};
+            import {{ mapTrailColors, mapSkiedStyle }} from '/src/piste-map-data.js';
             export function createMountainMap(canvas, data, progress, options) {{
                 const api = create(canvas, data, progress, options);
                 const mounts = (window.__trailMap?.mounts || 0) + 1;
-                window.__trailMap = {{canvas, data, api, mounts, mapTrailColors}};
+                window.__trailMap = {{canvas, data, api, mounts, mapTrailColors, mapSkiedStyle}};
                 return api;
             }}
         ''')
@@ -74,6 +75,17 @@ def region(page, side):
 
 def choice(page, route_id):
     return page.locator(f'#panel .route-choice[data-value={route_id}]')
+
+
+def grade_button(page, grade):
+    return page.locator(f'.map-legend [data-choice=mapDifficulty][data-value={grade}]')
+
+
+def assert_difficulty(page, active):
+    expect(page.locator('.map-legend [aria-pressed=true]')).to_have_attribute('data-value', active)
+    if active != 'all':
+        expect(page.locator(f'.route-choice .route-dot.grade-{active}').first).to_be_visible()
+        expect(page.locator(f'.route-choice .route-dot:not(.grade-{active})')).to_have_count(0)
 
 
 def assert_filter(page, active):
@@ -200,7 +212,7 @@ def painted_target(page, route_id, pointer, skied=False):
     canvas = page.locator(CANVAS)
     canvas.scroll_into_view_if_needed()
     target = page.evaluate('''([id, pointer, skied]) => {
-        const {api, data, canvas, mapTrailColors} = window.__trailMap;
+        const {api, data, canvas, mapTrailColors, mapSkiedStyle} = window.__trailMap;
         const r = data.allRoutes.find(r => r.id === id);
         const box = canvas.getBoundingClientRect();
         const points = r.points.slice(r.primaryStartIndex, r.primaryEndIndex + 1);
@@ -209,14 +221,17 @@ def painted_target(page, route_id, pointer, skied=False):
             const [ax, az] = points[i - 1], [bx, bz] = points[i];
             const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 14));
             for (let j = 0; j < n; j++) {
-                const f = j / n, {x, y} = api.project(ax + f * (bx - ax), az + f * (bz - az));
+                const f = j / n, p = api.project(ax + f * (bx - ax), az + f * (bz - az));
+                // Real pointer events quantize client coordinates. Test the
+                // exact integer location dispatched to avoid a nearby parallel piste.
+                const clientX = Math.round(box.left + p.x), clientY = Math.round(box.top + p.y);
+                const x = clientX - box.left, y = clientY - box.top;
                 if (x < 8 || y < 8 || x > box.width - 8 || y > box.height - 8) continue;
-                const clientX = box.left + x, clientY = box.top + y;
                 if (document.elementFromPoint(clientX, clientY) !== canvas) continue;
                 if (api.hitTest(x, y, pointer)?.id === id) candidates.push({x, y, clientX, clientY});
             }
         }
-        return {candidates, ink: skied ? '#007c79' : mapTrailColors[r.difficulty]};
+        return {candidates, ink: skied ? mapSkiedStyle.line : mapTrailColors[r.difficulty]};
     }''', [route_id, pointer, skied])
     assert target['candidates'], f'No unobstructed {pointer} pick for {route_id}'
 
@@ -355,11 +370,32 @@ def check_desktop(browser, base):
         region(page, 'all').click()
         assert_filter(page, 'all')
         assert_selected(page, LONG_DRAGON, '长龙道')
+        # Use a painted mid-grade target and then hide it without replacing
+        # the renderer. A skied easy piste must still be painted and pickable.
+        px, py = painted_target(page, PEONY, 'mouse')
+        page.mouse.click(px, py)
+        assert_selected(page, PEONY, '芍药花')
+        grade_button(page, 'easy').click()
+        assert_difficulty(page, 'easy')
+        expect(page.locator(SELECTED)).to_have_count(0)
+        expect(page.locator('.map-action [data-act=apply-route]')).to_be_disabled()
+        assert page.evaluate('''([x, y, id]) => {
+            const {canvas, api} = window.__trailMap, box = canvas.getBoundingClientRect();
+            return api.hitTest(x - box.left, y - box.top)?.id !== id;
+        }''', [px, py, PEONY])
+        painted_target(page, LONG_DRAGON, 'mouse', skied=True)
+        assert_same_canvas(page, canvas)
+        assert_same_view(page, start)
+        grade_button(page, 'easy').click()
+        assert_difficulty(page, 'all')
+        assert_selected(page, PEONY, '芍药花')
         choice(page, CROSSING).click()
         assert_selected(page, CROSSING, '山丹丹联滑线')
         assert_same_canvas(page, canvas)
         assert_same_view(page, start)
         assert_points_fit(page, project_route(page, CROSSING))
+        # Changing selection from a crossing to a skied route adds a badge
+        # below the canvas; the second click must still hit the same route.
         page.mouse.dblclick(*painted_target(page, LONG_DRAGON, 'mouse', skied=True))
         expect(page.locator('#overlay')).to_be_hidden(timeout=60000)
         expect(page.locator('#station-title')).to_have_text('长龙道')
@@ -391,6 +427,11 @@ def pinch(page, x, y):
 def check_mobile(browser, base):
     with map_page(browser, base, 'genting', viewport={'width': 393, 'height': 760},
                   device_scale_factor=2, is_mobile=True, has_touch=True) as (page, canvas):
+        grade_button(page, 'intermediate').tap()
+        assert_difficulty(page, 'intermediate')
+        expect(choice(page, LONG_DRAGON)).to_have_count(0)
+        grade_button(page, 'all').tap()
+        assert_difficulty(page, 'all')
         choice(page, LILAC).tap()
         assert_selected(page, LILAC, '紫丁香')
         x, y = canvas_center(page)
@@ -449,7 +490,34 @@ def check_fallback(browser, base):
         assert_filter(page, 'all')
         assert_selected(page, PEONY, '芍药花')
         assert_same_canvas(page, canvas)
-    print('PASS · WebGL-disabled shared 2D fallback, filter-only tabs, list actions, persistent progress clear/undo', flush=True)
+
+        def ink_pixels():
+            return page.locator(CANVAS).evaluate('''async canvas => {
+                const {mapTrailColors, mapSkiedStyle} = await import('/src/piste-map-data.js');
+                const keys = [mapTrailColors.intermediate, mapSkiedStyle.line, mapSkiedStyle.dash];
+                const palette = keys.map(hex => hex.slice(1).match(/../g).map(n => parseInt(n, 16)));
+                const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+                const hits = [0, 0, 0];
+                for (let i = 0; i < pixels.length; i += 4) {
+                    if (pixels[i + 3] < 250) continue;
+                    for (let k = 0; k < palette.length; k++) {
+                        if (palette[k].every((c, channel) => Math.abs(c - pixels[i + channel]) <= 8)) hits[k]++;
+                    }
+                }
+                return hits;
+            }''')
+
+        baseline = ink_pixels()
+        grade_button(page, 'easy').click()
+        assert_difficulty(page, 'easy')
+        expect(page.locator(SELECTED)).to_have_count(0)
+        assert_same_canvas(page, canvas)
+        filtered = ink_pixels()
+        assert baseline[0] > 30 and filtered[0] == 0 and filtered[1] > 4 and filtered[2] > 4, (baseline, filtered)
+        grade_button(page, 'all').click()
+        assert_difficulty(page, 'all')
+        assert_selected(page, PEONY, '芍药花')
+    print('PASS · WebGL-disabled 2D fallback, grade-filtered canvas ink, skied dashes, persistent progress clear/undo', flush=True)
 
 
 @contextmanager

@@ -3,6 +3,18 @@ import {clamp} from './mountain.js';
 export const mapElevationScale=4;
 export const mapRouteSide=route=>route.catalogResort||route.resort;
 export const mapResortColors={wanlong:'#e8a796',genting:'#7fc5ce'};
+export const mapTrailColors={easy:'#489e61',intermediate:'#478bc9',advanced:'#cb6959',expert:'#9065a3'};
+export const mapSkiedStyle={edge:'#f4fcff',line:'#004c48',dash:'#d9fff0'};
+export const mapDifficultyMatches=(route,grade)=>grade==='all'||route.difficulty===grade;
+export function skiedMapPiste(progress,route){
+  const {ridden,total}=progress?.forRoute(route)||{};
+  return total>0&&ridden===total;
+}
+
+function ownPiste(route){
+  const start=route.primaryStartIndex??0,end=route.primaryEndIndex;
+  return Number.isInteger(end)&&end>start?route.points.slice(start,end+1):null;
+}
 
 // Draw and pick each catalogue piste's own alignment. Shared runouts and
 // multi-piste itineraries remain available from the directory without adding
@@ -10,10 +22,19 @@ export const mapResortColors={wanlong:'#e8a796',genting:'#7fc5ce'};
 export function mapPistes(data){
   const pistes=[];
   for(const route of data.allRoutes){
-    const start=route.primaryStartIndex??0,end=route.primaryEndIndex;
-    if(Number.isInteger(end)&&end>start)pistes.push({route,points:route.points.slice(start,end+1)});
+    const points=ownPiste(route);
+    if(points)pistes.push({route,points});
   }
   return pistes;
+}
+
+export function mapSelectionPaths(route,grade){
+  if(!route||!mapDifficultyMatches(route,grade))return null;
+  const own=ownPiste(route);
+  // A connecting route may use pistes of other grades. Don't draw it when
+  // the legend is filtering out those pistes.
+  if(grade!=='all')return own?{main:own}:null;
+  return {main:own||route.points,connection:own?.length<route.points.length?route.points:null};
 }
 
 // The displayed maximum is the highest mapped ski terrain for each resort,

@@ -105,7 +105,7 @@ test('大地图放大到丽苑时，只标注视野里的地标',t=>{
     measureText:text=>({width:text.length*10}),fillText:text=>labels.push(text)
   },{get:(target,key)=>target[key]??(()=>{})});
   const map=Object.assign(Object.create(TrailMap.prototype),{
-    el:{clientWidth:360,clientHeight:220},ctx,data,mini:false,buildingPlaces:places,
+    el:{clientWidth:360,clientHeight:220},ctx,data,mini:false,buildingPlaces:places,pistes:[],difficulty:'all',
     box:{minX:place.x-180,maxX:place.x+180,minZ:place.z-110,maxZ:place.z+110},
     panX:0,panZ:0,zoom:1,lines:[]
   });

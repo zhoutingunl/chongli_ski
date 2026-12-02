@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {Raycaster,Vector3} from 'three';
 import {namedTrailhead,prepareMountain} from '../src/mountain.js';
 import {buildSnowIsland} from '../src/mountain-map-snow.js';
-import {mapElevationScale,mapEventScope,mapPistes,mapResortPeaks,mapRouteSide,mapTapHandler,mapTerrainPoints,nearestMapPiste,sampleMapPath} from '../src/piste-map-data.js';
+import {mapDifficultyMatches,mapElevationScale,mapEventScope,mapPistes,mapResortPeaks,mapRouteSide,mapSelectionPaths,mapTapHandler,mapTerrainPoints,nearestMapPiste,sampleMapPath,skiedMapPiste} from '../src/piste-map-data.js';
 
 const data=prepareMountain(JSON.parse(readFileSync(new URL('../public/assets/geo/mountain.json',import.meta.url),'utf8')));
 
@@ -17,6 +17,21 @@ test('万龙与云顶的公众雪道均可直接选点，共用滑出段不作�
   // Connectors are selectable as pistes, not duplicated by full itineraries.
   assert.ok(byId.has('genting-piste-6k')&&byId.has('genting-piste-6l'));
   assert.ok(!byId.has('wanlong-to-genting')&&!byId.has('genting-to-wanlong'));
+});
+
+test('难度筛选不会绘制其他等级的当前选线或联滑段，已滑过仍按原难度筛选',()=>{
+  const easy=data.allRoutes.find(r=>r.id==='wanlong-piste-1');
+  const crossing=data.allRoutes.find(r=>r.id==='wanlong-to-genting');
+  assert.ok(skiedMapPiste({forRoute:()=>({ridden:1,total:1})},easy));
+  assert.ok(!skiedMapPiste({forRoute:()=>({ridden:0,total:0})},easy));
+  assert.ok(!skiedMapPiste({forRoute:()=>({ridden:1,total:2})},crossing));
+  assert.equal(mapDifficultyMatches(easy,'easy'),true);
+  assert.equal(mapDifficultyMatches(easy,'intermediate'),false);
+  assert.equal(mapSelectionPaths(easy,'intermediate'),null);
+  assert.deepEqual(mapSelectionPaths(easy,'easy'),{main:easy.points.slice(easy.primaryStartIndex,easy.primaryEndIndex+1)});
+  assert.equal(mapSelectionPaths(easy,'all').connection,easy.points);
+  assert.equal(mapSelectionPaths(crossing,'intermediate'),null);
+  assert.equal(mapSelectionPaths(crossing,'all').main,crossing.points);
 });
 
 test('同一片山体覆盖两侧雪道，三维线位采样使用可见雪面的相同三角网格',()=>{

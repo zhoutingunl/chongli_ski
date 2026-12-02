@@ -1,6 +1,6 @@
-import {clamp,resortName,difficultyColor} from './mountain.js';
+import {clamp,resortName} from './mountain.js';
 import {resortBuildingPlaces} from './resort-buildings.js';
-import {mapEventScope,mapPistes,mapResortPeaks,mapTapHandler,nearestMapPiste} from './piste-map-data.js';
+import {mapDifficultyMatches,mapEventScope,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,skiedMapPiste} from './piste-map-data.js';
 import {pointerPoint} from './pointer-space.js';
 
 import {label as translated,t} from './language.js';
@@ -34,7 +34,8 @@ function contours(data,box,step=56) {
 export class TrailMap {
   constructor(canvas,data,mini=false,progress=null,{onPick,onOpen,onHover,onLandmarks}={}) {
     this.el=canvas; this.ctx=canvas.getContext('2d'); this.data=data; this.mini=mini;this.progress=progress;
-    this.pistes=onPick?mapPistes(data):[];this.taps=mapTapHandler(onPick,onOpen);this.onHover=onHover;
+    this.pistes=mini?[]:mapPistes(data);this.difficulty='all';
+    this.taps=mapTapHandler(onPick,onOpen);this.onHover=onHover;
     this.onLandmarks=onLandmarks;this.peaks=onLandmarks?mapResortPeaks(data,this.pistes):[];
     this.controls=mapEventScope(canvas);
     this.box=pisteBounds(data);
@@ -89,7 +90,38 @@ export class TrailMap {
   destroy(){this.observer.disconnect();this.controls.clear();}
   changeZoom(factor){this.taps.reset();this.zoom=clamp(this.zoom*factor,0.85,4.5);this.draw();}
   reset(){this.taps.reset();this.zoom=1;this.panX=this.panZ=0;this.draw();}
-  select(route,position){this.route=route;this.position=position;this.draw();}
+  select(route,position,grade=this.difficulty){
+    if(this.difficulty!==grade){
+      this.difficulty=grade;this.taps.reset();this.projected=null;
+      this.el.classList.remove('map-has-hit');this.onHover?.(null);
+    }
+    this.route=route;this.position=position;this.draw();
+  }
+  drawPistes(c,line){
+    const visible=this.pistes.filter(({route})=>mapDifficultyMatches(route,this.difficulty));
+    const unskied=[],skied=[];
+    for(const piste of visible)(skiedMapPiste(this.progress,piste.route)?skied:unskied).push(piste);
+    const stroke=(pistes,color,width)=>{
+      if(!pistes.length)return;
+      c.strokeStyle=color;c.lineWidth=width;c.beginPath();for(const {points} of pistes)line(points);c.stroke();
+    };
+    const ticks=pistes=>{
+      c.save();c.lineCap='butt';c.setLineDash([4,4]);stroke(pistes,mapSkiedStyle.dash,1.25);c.restore();
+    };
+    stroke(unskied,'#f2fcff',2.25);
+    for(const piste of unskied)stroke([piste],mapTrailColors[piste.route.difficulty]||'#82829c',1.4);
+    stroke(skied,mapSkiedStyle.edge,3.35);stroke(skied,mapSkiedStyle.line,2.45);ticks(skied);
+    const paths=mapSelectionPaths(this.route,this.difficulty);
+    if(paths){
+      if(paths.connection){
+        c.save();c.setLineDash([4,4]);stroke([{points:paths.connection}],'#aa7753',1.45);c.restore();
+      }
+      const chosen=[{points:paths.main}],marked=skiedMapPiste(this.progress,this.route);
+      stroke(chosen,'#ed9d3f',4.65);stroke(chosen,marked?mapSkiedStyle.line:'#fff0b7',2.35);
+      if(marked)ticks(chosen);
+    }
+    return {visible,endpoints:paths?[paths.main[0],paths.main.at(-1)]:[]};
+  }
   draw(){
     const {el,ctx:c,box:b,mini}=this;
     const w=el.clientWidth,h=el.clientHeight;
@@ -101,40 +133,35 @@ export class TrailMap {
     this.scale=s;
     const cx=(b.minX+b.maxX)/2-this.panX,cz=(b.minZ+b.maxZ)/2-this.panZ;
     const px=x=>(x-cx)*s+w/2,pz=z=>(z-cz)*s+h/2;
-    if(this.pistes?.length)this.projected=this.pistes.map(({route,points})=>({route,points:points.map(([x,z])=>({x:px(x),y:pz(z)}))}));
     function line(points){c.moveTo(px(points[0][0]),pz(points[0][1]));for(let i=1;i<points.length;i++)c.lineTo(px(points[i][0]),pz(points[i][1]));}
     c.lineJoin='round';c.lineCap='round';
     c.strokeStyle=mini?'rgba(212,232,232,.17)':'rgba(174,198,195,.22)';c.lineWidth=mini?.64:.8;c.beginPath();
     for(const seg of this.lines) line(seg);c.stroke();
-    if(!mini){
-      c.strokeStyle='rgba(207,215,211,.47)';c.lineWidth=.9;c.setLineDash([3,4]);c.beginPath();
-      for(const l of this.data.lifts)line(l.points);c.stroke();c.setLineDash([]);
-    }
-    for(const t of this.data.trails){
-      c.globalAlpha=mini?.38:.52;c.strokeStyle=mini?'#d5e1e3':(difficultyColor[t.difficulty]||'#b8caca');c.lineWidth=mini?.83:1.55;c.beginPath();line(t.points);c.stroke();
-    }
-    c.globalAlpha=1;
-    if(this.route){
-      c.strokeStyle='#f3ce8a';c.lineWidth=mini?1.75:3;
-      const {points,primaryStartIndex,primaryEndIndex}=this.route;
-      if(!mini&&Number.isInteger(primaryEndIndex)){
-        c.save();c.globalAlpha=.65;c.lineWidth=1.75;c.setLineDash([4,4]);c.beginPath();line(points);c.stroke();c.restore();
-        c.beginPath();line(points.slice(primaryStartIndex||0,primaryEndIndex+1));c.stroke();
-      }else{c.beginPath();line(points);c.stroke();}
-    }
-    if(this.progress){
-      c.strokeStyle='#85e2cf';c.lineWidth=mini?1.4:2.1;c.beginPath();
-      for(const trail of this.data.trails){
-        for(const section of this.progress.sections.get(trail.id)||[]){
+    let endpoints=[];
+    if(mini){
+      c.globalAlpha=.38;c.strokeStyle='#d5e1e3';c.lineWidth=.83;
+      for(const trail of this.data.trails){c.beginPath();line(trail.points);c.stroke();}
+      c.globalAlpha=1;
+      if(this.route){
+        c.strokeStyle='#f3ce8a';c.lineWidth=1.75;c.beginPath();line(this.route.points);c.stroke();
+        endpoints=[this.route.points[0],this.route.points.at(-1)];
+      }
+      if(this.progress){
+        c.strokeStyle='#85e2cf';c.lineWidth=1.4;c.beginPath();
+        for(const trail of this.data.trails)for(const section of this.progress.sections.get(trail.id)||[]){
           if(this.progress.completed.has(section.key))line(trail.points.slice(section.start,section.end+1));
         }
+        c.stroke();
       }
-      c.stroke();
+    }else{
+      c.strokeStyle='rgba(85,111,145,.35)';c.lineWidth=.9;c.setLineDash([3,4]);c.beginPath();
+      for(const l of this.data.lifts)line(l.points);c.stroke();c.setLineDash([]);
+      const pistes=this.drawPistes(c,line);
+      this.projected=pistes.visible.map(({route,points})=>({route,points:points.map(([x,z])=>({x:px(x),y:pz(z)}))}));
+      endpoints=pistes.endpoints;
     }
-    if(this.route){
-      for(const point of [this.route.points[0],this.route.points.at(-1)]){
-        c.fillStyle='#eed29c';c.beginPath();c.arc(px(point[0]),pz(point[1]),mini?2.4:4,0,Math.PI*2);c.fill();
-      }
+    for(const [x,z] of endpoints){
+      c.fillStyle='#ed9d3f';c.beginPath();c.arc(px(x),pz(z),mini?2.4:3.5,0,Math.PI*2);c.fill();
     }
     const occupied=[];
     // The overlay displays elevation badges; the canvas still labels resort facilities.

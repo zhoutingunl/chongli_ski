@@ -68,18 +68,19 @@ export async function measureRenderStability(){
   const hotel=createLandmark('base','genting',placement);scene.add(hotel);
   await mapsLoaded;
   manager.onLoad=manager.onError=undefined;
-  function facadeMotion(x,y,z,yaw,depth,w=116,h=18){
+  function facadeMotion(x,y,z,yaw,depth,w=116,h=18,pitch=0,vertical=false){
+    const {x:width,y:height}=renderer.getDrawingBufferSize(size);
     // Translate by one pixel at the facade, without rotating the camera. The
     // midpoint of a smoothly filtered translation should stay between the
     // two end samples; high errors pick out flashing gaps and frame edges.
-    const anchor=new THREE.Vector3(x,y,z),direction=new THREE.Vector3(Math.sin(yaw),0,Math.cos(yaw));
+    const anchor=new THREE.Vector3(x,y,z),direction=new THREE.Vector3(Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),Math.cos(yaw)*Math.cos(pitch));
     camera.position.copy(anchor).addScaledVector(direction,depth);
     camera.lookAt(anchor);
-    const origin=camera.position.clone(),right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion),samples=[];
+    const origin=camera.position.clone(),motion=new THREE.Vector3(vertical?0:1,vertical?1:0,0).applyQuaternion(camera.quaternion),samples=[];
     for(const phase of [0,.5,1]){
-      camera.position.copy(origin).addScaledVector(right,phase*depth/focal());
+      camera.position.copy(origin).addScaledVector(motion,phase*depth/focal());
       renderer.render(scene,camera);
-      samples.push(pixels(300-w/2,160-h/2,w,h));
+      samples.push(pixels((width-w)/2,(height-h)/2,w,h));
     }
     let error=0,flash=0,min=255,max=0;
     for(let i=0;i<samples[0].length;i+=4){
@@ -97,6 +98,21 @@ export async function measureRenderStability(){
     oblique:facadeMotion(25,13,-1.21,1.08,25),
     far:facadeMotion(25,20,0,0,190,106,24),
   };
+  // A skier approaching from below also moves the nearly horizontal balcony
+  // edges vertically on screen. The old horizontal-only check missed this.
+  const balconyMotion={
+    nearDeck:facadeMotion(25,14.39,.1,0,15,200,58,-.60,true),
+    approach:facadeMotion(25,14.5,0,.22,32,350,120,-.36,true),
+    grazing:facadeMotion(25,14.5,0,1.14,40,160,100,-.10,true),
+    distance:facadeMotion(25,16,0,.15,130,120,44,-.06,true),
+  };
+  const motionLimits={nearDeck:[5.2,490],approach:[5,870],grazing:[5.8,640],distance:[12.5,500]};
   renderer.dispose();
-  return {poles,hotel:facade};
+  for(const [name,{aliasError,flash,contrast,triangles}] of Object.entries(balconyMotion)){
+    const [errorLimit,flashLimit]=motionLimits[name];
+    if(aliasError>=errorLimit||flash>=flashLimit||contrast<70||triangles!==facade.windows.triangles){
+      throw Error(`Genting balcony motion ${name}: ${JSON.stringify(balconyMotion[name])}`);
+    }
+  }
+  return {poles,hotel:facade,balconyMotion};
 }

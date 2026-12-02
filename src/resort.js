@@ -63,22 +63,25 @@ function districtLabels() {
 
 const hotelBays=24,hotelWidth=107,hotelPitch=hotelWidth/hotelBays,hotelFloor=3.17;
 const hotelWindowW=hotelPitch-.52,hotelWindowH=2.58;
+const hotelRailH=1.1875,hotelEdgePad=.42;
+const railMaskY=y=>(y+hotelEdgePad)/(hotelRailH+hotelEdgePad*2);
 const hotelPatterns=new Map();
-const hotelSurfaces={hotelWindow:'glazing',hotelRoom:'occupiedRoom',hotelLobby:'glazing',hotelRailing:'panorama',hotelWindowReveal:'metal'};
+const hotelSurfaces={hotelWindow:'glazing',hotelRoom:'occupiedRoom',hotelLobby:'glazing',hotelRailing:'panorama',hotelWindowReveal:'metal',hotelBalconyEdge:'solid'};
 
 // Coverage textures filter the narrow trim on no-MSAA renderers. They are
 // separate from the original glazing/room art, so sampling the trim does not
 // blur the texture or remove windows, night lighting, or glass transparency.
 function hotelPattern(kind){
   if(hotelPatterns.has(kind))return hotelPatterns.get(kind);
-  const w=256,h=128,data=new Uint8Array(w*h*4),rail=kind==='railing',lobby=kind==='lobby';
+  const rail=kind==='railing',lobby=kind==='lobby',w=256,h=rail?256:128,data=new Uint8Array(w*h*4);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const cell=(l,b,r,t)=>Math.max(0,Math.min(x+1,r*w)-Math.max(x,l*w))*Math.max(0,Math.min(y+1,t*h)-Math.max(y,b*h));
     let frame,detail=0,coverage=1;
     if(rail){
-      const post=.077*.5/hotelPitch,top=cell(0,1.1325/1.1875,1,1);
-      frame=top+cell(0,.135/1.1875,post,1.1325/1.1875)+cell(1-post,.135/1.1875,1,1.1325/1.1875);
-      detail=cell(.06/hotelPitch,.30/1.1875,1-.06/hotelPitch,1.06/1.1875);
+      const post=.077*.5/hotelPitch,top=cell(0,railMaskY(1.1325),1,railMaskY(hotelRailH));
+      frame=top+cell(0,railMaskY(.135),post,railMaskY(1.1325))+cell(1-post,railMaskY(.135),1,railMaskY(1.1325));
+      detail=cell(.06/hotelPitch,railMaskY(.30),1-.06/hotelPitch,railMaskY(1.06));
+      coverage=cell(0,railMaskY(0),1,railMaskY(hotelRailH));
     }else if(lobby){
       frame=1-cell(.052/2.6,.045/1.65,1-.052/2.6,1-.045/1.65);
     }else{
@@ -127,6 +130,23 @@ function filterHotelGlass(material,key){
   };
 }
 
+// Filter the real 3-D trim edges in screen space. The geometry supplies a
+// narrow guard band, so fragments just outside the trim can contribute too.
+function filterHotelEdge(material){
+  material.transparent=true;
+  material.depthWrite=false;
+  material.customProgramCacheKey=()=> 'genting-trim-coverage';
+  material.onBeforeCompile=shader=>{
+    shader.vertexShader='attribute vec2 hotelUv; varying vec2 vHotelUv;\n'+shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\n vHotelUv=hotelUv;');
+    shader.fragmentShader='varying vec2 vHotelUv;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+      vec2 pixel=max(fwidth(vHotelUv),vec2(.0001));
+      vec2 lo=max(vec2(0.),vHotelUv-pixel*.5),hi=min(vec2(1.),vHotelUv+pixel*.5);
+      vec2 coverage=max(hi-lo,vec2(0.))/pixel;
+      diffuseColor.a*=coverage.x*coverage.y;`);
+  };
+}
+
 function getMaterial(key) {
   if (materialCache.has(key)) return materialCache.get(key);
   if(Object.prototype.hasOwnProperty.call(hotelSurfaces,key)){
@@ -136,7 +156,8 @@ function getMaterial(key) {
       material.transparent=true;
       material.depthWrite=false; // only the window opening, not its padded border
     }
-    if(key!=='hotelWindowReveal')filterHotelGlass(material,key);
+    if(key==='hotelWindowReveal'||key==='hotelBalconyEdge')filterHotelEdge(material);
+    else filterHotelGlass(material,key);
     materialCache.set(key,material);
     return material;
   }
@@ -259,11 +280,13 @@ class Builder {
       if(buf.hotelUv)geo.setAttribute('hotelUv',new THREE.Float32BufferAttribute(buf.hotelUv,2));
       geo.setIndex(buf.ix); geo.computeBoundingSphere();
       const mesh=new THREE.Mesh(geo,getMaterial(key));
-      // Keep the building/slab shadows, not the paper-thin facade trim.
-      mesh.castShadow=!buf.hotelUv&&!['distant','lettering','liftNumber','districtLabel','cabinGlass','panorama','hotelWindowReveal'].includes(key);
+      // The opaque shell and slabs supply shadows, not their filtered trim.
+      mesh.castShadow=!buf.hotelUv&&!['distant','lettering','liftNumber','districtLabel','cabinGlass','panorama'].includes(key);
       mesh.receiveShadow=!['lettering','liftNumber','districtLabel'].includes(key);
-      // These rooms are behind the tinted, non-depth-writing wind screens.
+      // Blend back to front: reveal, glazing, railing, then the leading slab edge.
+      if(key==='hotelWindowReveal')mesh.renderOrder=-2;
       if(key==='hotelWindow'||key==='hotelRoom')mesh.renderOrder=-1;
+      if(key==='hotelBalconyEdge')mesh.renderOrder=1;
       mesh.name=key; g.add(mesh);
     }
     return g;
@@ -547,34 +570,56 @@ function wanlongBase(b) {
 const bayGlass=['#b2c3c7','#c7c4ad','#a7bbc2','#b7c5c5','#c5c8c3','#96a9b2'];
 const glassUv=(l,r,b=0,t=1)=>[[l,b],[r,b],[r,t],[l,t]];
 
+function hotelTrim(b,key,tint,quad){
+  // The UV unit square is the unchanged architectural surface. Extend
+  // outwards in the same plane solely to carry its antialiased edges.
+  const origin=V(...quad[0]),u=V(...quad[1]).sub(origin),v=V(...quad[3]).sub(origin);
+  const px=hotelEdgePad/u.length(),py=hotelEdgePad/v.length(),uv=glassUv(-px,1+px,-py,1+py);
+  b.face(key,tint,uv.map(([s,t])=>origin.clone().addScaledVector(u,s).addScaledVector(v,t).toArray()),unitUv,uv);
+}
+
+function hotelBalconySlab(b,x,y,z){
+  // The snow cap and fascia still have different widths, thicknesses and
+  // colours. Filter their narrow ski-facing faces as two true-depth bands.
+  for(const [yy,zz,w,h,d,tint] of [[y-.03,z+.65,hotelWidth+.3,.34,1.61,'#9d968c'],[y+.16,z+.7,hotelWidth+.33,.08,1.62,ice]]){
+    const l=x-w/2,r=x+w/2,lo=yy-h/2,hi=yy+h/2,back=zz-d/2,front=zz+d/2;
+    b.face('solid',tint,[[l,hi,front],[r,hi,front],[r,hi,back],[l,hi,back]]);
+    b.face('solid',tint,[[l,lo,back],[r,lo,back],[r,lo,front],[l,lo,front]]);
+    b.face('solid',tint,[[l,lo,back],[l,lo,front],[l,hi,front],[l,hi,back]]);
+    b.face('solid',tint,[[r,lo,front],[r,lo,back],[r,hi,back],[r,hi,front]]);
+    b.face('solid',tint,[[r,lo,back],[l,lo,back],[l,hi,back],[r,hi,back]]);
+    hotelTrim(b,'hotelBalconyEdge',tint,[[l,lo,front],[r,lo,front],[r,hi,front],[l,hi,front]]);
+  }
+}
+
 function hotelBalconies(b,center,z,base){
-  const width=hotelWidth,pitch=hotelPitch,cols=hotelBays;
+  const pitch=hotelPitch,cols=hotelBays;
   for(let f=0;f<6;f++){
     const y=base+f*hotelFloor;
-    b.box(center,y-.03,z+.65,width+.3,.34,1.61,'#9d968c'); b.box(center,y+.16,z+.7,width+.33,.08,1.62,ice);
+    hotelBalconySlab(b,center,y,z);
     for(let k=0;k<cols;k++){
       const x=center+(k-cols/2)*pitch,mid=x+pitch*.5,seed=k*3+f,lit=seed%8===0;
       // One front surface per room. The two mullions used to have overlapping
       // coplanar faces at each intersection; now the mask gives them one owner.
       const w=hotelWindowW+.14,h=hotelWindowH+.14,l=mid-w/2,r=mid+w/2,lo=y+1.38-h/2,hi=lo+h;
       const back=z-.19,front=z+.10,trim='#485055';
-      b.face('hotelWindowReveal',trim,[[l,lo,back],[l,lo,front],[l,hi,front],[l,hi,back]]);
-      b.face('hotelWindowReveal',trim,[[r,lo,front],[r,lo,back],[r,hi,back],[r,hi,front]]);
-      b.face('hotelWindowReveal',trim,[[l,hi,front],[r,hi,front],[r,hi,back],[l,hi,back]]);
-      b.face('hotelWindowReveal',trim,[[l,lo,back],[r,lo,back],[r,lo,front],[l,lo,front]]);
+      hotelTrim(b,'hotelWindowReveal',trim,[[l,lo,back],[l,lo,front],[l,hi,front],[l,hi,back]]);
+      hotelTrim(b,'hotelWindowReveal',trim,[[r,lo,front],[r,lo,back],[r,hi,back],[r,hi,front]]);
+      hotelTrim(b,'hotelWindowReveal',trim,[[l,hi,front],[r,hi,front],[r,hi,back],[l,hi,back]]);
+      hotelTrim(b,'hotelWindowReveal',trim,[[l,lo,back],[r,lo,back],[r,lo,front],[l,lo,front]]);
       const u=lit?0:(seed*.173)%1,span=lit?1:.28;
       const ux=.5*(pitch/(w-.23)-1)*span,uy=.5*(hotelFloor/(h-.23)-1);
       // Pad out to the full bay so the mip chain also filters the silhouette.
       const bot=y+1.38-hotelFloor/2,topWindow=bot+hotelFloor;
       b.face(lit?'hotelRoom':'hotelWindow',lit?'#dbd5c1':bayGlass[seed%bayGlass.length],
         [[x,bot,front],[x+pitch,bot,front],[x+pitch,topWindow,front],[x,topWindow,front]],glassUv(u-ux,u+span+ux,-uy,1+uy),unitUv);
-      // The rail and tinted wind screens share a front surface; the slab is
-      // still solid and the glazing has the original independent texture UVs.
+      // Leave a transparent margin above and below the handrail so its
+      // silhouette is mip-filtered instead of cut off at the quad edge.
       const start=k===0?-.0385/pitch:0,end=k===cols-1?1+.0385/pitch:1,rz=z+1.435;
-      const xl=x+start*pitch,xr=x+end*pitch,top=y+1.1875,a=(f+k)*.115;
+      const xl=x+start*pitch,xr=x+end*pitch,low=y-hotelEdgePad,top=y+hotelRailH+hotelEdgePad,a=(f+k)*.115;
       const railU=s=>a+(s*pitch-.06)/(pitch-.12)*.28;
-      b.face('hotelRailing','#9faeb1',[[xl,y,rz],[xr,y,rz],[xr,top,rz],[xl,top,rz]],
-        glassUv(railU(start),railU(end),-.30/.76,(1.1875-.30)/.76),glassUv(start,end));
+      b.face('hotelRailing','#9faeb1',[[xl,low,rz],[xr,low,rz],[xr,top,rz],[xl,top,rz]],
+        glassUv(railU(start),railU(end),(-hotelEdgePad-.30)/.76,(hotelRailH+hotelEdgePad-.30)/.76),glassUv(start,end));
     }
   }
 }

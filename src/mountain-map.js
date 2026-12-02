@@ -5,12 +5,10 @@ import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
 import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
 import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {clamp} from './mountain.js';
-import {mapEventScope,mapPistes,mapResortPeaks,mapTapHandler,nearestMapPiste,sampleMapPath} from './piste-map-data.js';
+import {mapDifficultyMatches,mapEventScope,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,sampleMapPath,skiedMapPiste} from './piste-map-data.js';
 import {addSnowToys,buildSnowIsland} from './mountain-map-snow.js';
 import {pointerPoint} from './pointer-space.js';
 
-export const mapTrailColors={easy:'#489e61',intermediate:'#478bc9',advanced:'#cb6959',expert:'#9065a3'};
-const visitedColor='#007c79';
 const selectedColor='#ed9d3f';
 const lineHeight=.019;
 
@@ -53,14 +51,19 @@ export function createMountainMap(canvas,data,progress,options){
   const controls=mapEventScope(canvas),{listen}=controls;
   const pointers=new Map();
   let width=0,height=0,dpr=0,raf=0,zoom=1,yaw=initialYaw,pitch=initialPitch;
-  let island,pisteModels=[],landmarks=[],projected=null,selection,position,hovered,overlay,hoverLine,selectedCore;
-  let closed=false,gestureMoved=false,observer,inkLayers,markKey;
+  let island,pisteModels=[],visibleModels=[],landmarks=[],projected=null,selection,position,hovered,overlay,hoverLine;
+  let difficulty='all',closed=false,gestureMoved=false,observer,inkLayers,markKey,markDashes,selectedCore,selectedDash;
 
-  function lineBatch(models,color,linewidth,order){
+  function dashMaterial(){
+    // dashScale converts distances along the mountain into approximate screen pixels.
+    return new LineMaterial({color:mapSkiedStyle.dash,linewidth:1.25,dashed:true,dashSize:4,gapSize:4,depthWrite:false});
+  }
+  function lineBatch(models,color,linewidth,order,dashed=false){
     const positions=[];
     for(const {segments} of models)for(const n of segments)positions.push(n);
     const geometry=new LineSegmentsGeometry().setPositions(positions);
-    const line=new LineSegments2(geometry,new LineMaterial({color,linewidth,depthWrite:false}));
+    const line=new LineSegments2(geometry,dashed?dashMaterial():new LineMaterial({color,linewidth,depthWrite:false}));
+    if(dashed)line.computeLineDistances();
     line.renderOrder=order;return line;
   }
   function mountIsland(){
@@ -70,7 +73,7 @@ export function createMountainMap(canvas,data,progress,options){
       const segments=world.slice(1).flatMap((p,i)=>[...world[i].toArray(),...p.toArray()]);
       return {route,world,segments};
     });
-    island.group.add(lineBatch(pisteModels,'#f2fcff',4.6,2));
+    visibleModels=pisteModels;
     landmarks=mapResortPeaks(data,pistes).map(p=>({id:p.id,world:island.point(p.x,p.z,.075)}));
     function addLift(lift){
       const ends=[lift.points[0],lift.points.at(-1)],wire=sampleMapPath(lift.points,27).map(([x,z])=>island.point(x,z,.047));
@@ -107,28 +110,34 @@ export function createMountainMap(canvas,data,progress,options){
     projected=null;
   }
 
-  function skied(route){
-    const {ridden,total}=progress.forRoute(route);
-    return total>0&&ridden===total;
-  }
   function refreshMarks(){
-    const marks=pisteModels.map(({route})=>skied(route)),nextKey=marks.join(',');
+    const marks=visibleModels.map(({route})=>skiedMapPiste(progress,route)),nextKey=difficulty+':'+marks.join(',');
     if(markKey!==nextKey){
       markKey=nextKey;
       if(inkLayers)dispose(inkLayers);
-      inkLayers=new T.Group();island.group.add(inkLayers);
-      const batches=new Map();
-      for(const [i,model] of pisteModels.entries()){
-        const difficulty=marks[i]?'skied':model.route.difficulty;
-        if(!batches.has(difficulty))batches.set(difficulty,[]);
-        batches.get(difficulty).push(model);
+      inkLayers=new T.Group();island.group.add(inkLayers);markDashes=null;
+      const batches=new Map(),skied=[];
+      for(const [i,model] of visibleModels.entries()){
+        if(marks[i]){skied.push(model);continue;}
+        const grade=model.route.difficulty;
+        if(!batches.has(grade))batches.set(grade,[]);
+        batches.get(grade).push(model);
       }
-      for(const [grade,models] of batches){
-        const marked=grade==='skied';
-        inkLayers.add(lineBatch(models,marked?visitedColor:mapTrailColors[grade]||'#82829c',marked?3.8:2.6,marked?4:3));
+      const unskied=[...batches.values()].flat();
+      if(unskied.length)inkLayers.add(lineBatch(unskied,'#f2fcff',2.55,2));
+      for(const [grade,models] of batches)inkLayers.add(lineBatch(models,mapTrailColors[grade]||'#82829c',1.65,3));
+      if(skied.length){
+        markDashes=lineBatch(skied,null,null,6,true);
+        inkLayers.add(lineBatch(skied,mapSkiedStyle.edge,3.35,4),lineBatch(skied,mapSkiedStyle.line,2.45,5),markDashes);
       }
     }
-    if(selectedCore)selectedCore.color.set(skied(selection)?visitedColor:'#fff0b7');
+    const dashScale=height/(camera.top-camera.bottom);
+    if(markDashes)markDashes.material.dashScale=dashScale;
+    if(selectedCore){
+      const marked=skiedMapPiste(progress,selection);
+      selectedCore.color.set(marked?mapSkiedStyle.line:'#fff0b7');
+      selectedDash.visible=marked;selectedDash.material.dashScale=dashScale;
+    }
   }
 
   function draw(){
@@ -174,7 +183,7 @@ export function createMountainMap(canvas,data,progress,options){
   function hitTest(x,y,pointerType='mouse'){
     if(!width||!height||!projected&&raf)render();
     if(!width||!height)return null;
-    projected ||=pisteModels.map(({route,world})=>({route,points:world.map(projectPoint)}));
+    projected ||=visibleModels.map(({route,world})=>({route,points:world.map(projectPoint)}));
     return nearestMapPiste(projected,x,y,pointerType==='touch'?16:9,({x,y,depth})=>unobstructed(x,y,depth));
   }
 
@@ -184,20 +193,22 @@ export function createMountainMap(canvas,data,progress,options){
   }
   function paintSelection(){
     if(overlay)dispose(overlay);
-    overlay=new T.Group();selectedCore=null;island.group.add(overlay);
-    if(selection){
+    overlay=new T.Group();selectedCore=selectedDash=null;island.group.add(overlay);
+    const paths=mapSelectionPaths(selection,difficulty);
+    if(paths){
       const points=p=>sampleMapPath(p).map(([x,z])=>island.point(x,z,lineHeight+.012));
-      const start=selection.primaryStartIndex??0,end=selection.primaryEndIndex??selection.points.length-1;
-      if(start>0||end<selection.points.length-1){
-        const m=new LineMaterial({color:'#aa7753',linewidth:2.4,dashed:true,dashSize:.044,gapSize:.044,depthWrite:false});
-        const g=new LineGeometry().setPositions(points(selection.points).flatMap(p=>[p.x,p.y,p.z]));
+      if(paths.connection){
+        const m=new LineMaterial({color:'#aa7753',linewidth:1.45,dashed:true,dashSize:.044,gapSize:.044,depthWrite:false});
+        const g=new LineGeometry().setPositions(points(paths.connection).flatMap(p=>[p.x,p.y,p.z]));
         const line=new Line2(g,m);line.computeLineDistances();line.renderOrder=1;overlay.add(line);
       }
-      const main=points(selection.points.slice(start,end+1));
-      const stripe=pathLines(main,[[selectedColor,8,5],['#fff0b7',3.2,6]]);
-      selectedCore=stripe.children[1].material;overlay.add(stripe);
-      addPin(overlay,main[0],selectedColor,.046);
-      addPin(overlay,main.at(-1),'#fff0b7',.034);
+      const main=points(paths.main);
+      const stripe=pathLines(main,[[selectedColor,4.65,7],['#fff0b7',2.35,8]]);
+      selectedCore=stripe.children[1].material;
+      selectedDash=new Line2(stripe.children[0].geometry,dashMaterial());
+      selectedDash.computeLineDistances();selectedDash.renderOrder=9;stripe.add(selectedDash);overlay.add(stripe);
+      addPin(overlay,main[0],selectedColor,.038);
+      addPin(overlay,main.at(-1),'#fff0b7',.028);
     }
     if(position&&island.inside(position.x,position.z)){
       addPin(overlay,island.point(position.x,position.z,.056),'#2b6585',.057);
@@ -209,10 +220,14 @@ export function createMountainMap(canvas,data,progress,options){
     hovered=route;
     if(hoverLine){dispose(hoverLine);hoverLine=null;}
     const model=route&&pisteModels.find(p=>p.route===route);
-    if(model){hoverLine=pathLines(model.world,[['#fdfdf5',8,1]]);island.group.add(hoverLine);}
+    if(model){hoverLine=pathLines(model.world,[['#fff0b7',4.1,1]]);island.group.add(hoverLine);}
     canvas.classList.toggle('map-has-hit',!!route);onHover?.(route);draw();
   }
-  function select(route,current){
+  function select(route,current,grade=difficulty){
+    if(difficulty!==grade){
+      difficulty=grade;visibleModels=pisteModels.filter(({route})=>mapDifficultyMatches(route,grade));
+      projected=null;taps.reset();
+    }
     selection=route;position=current;setHover(null);
     paintSelection();draw();
   }

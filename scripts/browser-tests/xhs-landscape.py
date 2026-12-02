@@ -260,7 +260,18 @@ def check_map(page, cdp, mode, sideways, target):
     assert hits(canvas, point), (mode, target, point, locator_box(canvas))
     page.touchscreen.tap(*point)
     expect(page.locator('.map-selected-name')).to_have_text(name)
-    expect(page.locator('.route-choice[aria-pressed=true]')).to_have_count(1)
+    selected = page.locator('.route-choice[aria-pressed=true]')
+    expect(selected).to_have_count(1)
+    grade = selected.locator('.route-dot').evaluate("dot => [...dot.classList].find(c => c.startsWith('grade-')).slice(6)")
+    legend = '.map-legend [data-choice=mapDifficulty]'
+    another = page.locator(f'{legend}:not([data-value="all"]):not([data-value="{grade}"])').first
+    active = another.get_attribute('data-value')
+    another.tap()
+    expect(another).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator(f'.route-choice .route-dot:not(.grade-{active})')).to_have_count(0)
+    expect(selected).to_have_count(0)
+    page.locator(f'{legend}[data-value=all]').tap()
+    expect(page.locator('.map-selected-name')).to_have_text(name)
     page.locator(CLOSE).tap()
     expect(page.locator('#overlay')).to_be_hidden()
     return target
