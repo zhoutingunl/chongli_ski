@@ -15,6 +15,7 @@ import {createCompanion} from './companion-model.js';
 import {CompanionRun,companionDrawNear,catShoulderSpeed} from './pet-companion.js';
 import {makePawSnow,makePetContactShadow} from './paw-snow.js';
 import {createLandmark,createLift,createResortDistricts,setResortNight} from './resort.js';
+import {landmarkPlacement} from './resort-placement.js';
 import {Descent} from './simulation.js';
 import {PisteTraffic} from './piste-traffic.js';
 import {createPisteGuests} from './piste-guests.js';
@@ -67,10 +68,11 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   onProgress('铺展雪道与远山');
   await Promise.all([buildSurface(scene,data,scenic).then(s=>{surface=s;}),plantForest(scene,data,scenic,(id,state)=>{onEvent('grove',{id,state});kick();}).then(f=>{forest=f;})]);
   onProgress('装配雪具与索道');await new Promise(r=>setTimeout(r,0));
-  const rotations={wanlong:{lodge:-2.92,hall:.17},genting:{lodge:1.72,hall:-1.86}};
   const landmarks=[],landmarkViews=new Map();
   for(const k of data.landmarks.filter(l=>l.kind==='lodge'||l.kind==='hall')){
-    const group=createLandmark(k.kind==='lodge'?'summit':'base',k.resort);group.position.set(k.x,data.height(k.x,k.z)-.04,k.z);group.rotation.y=rotations[k.resort][k.kind];scene.add(group);landmarks.push(group);
+    const placement=landmarkPlacement(k,data.height);
+    const group=createLandmark(k.kind==='lodge'?'summit':'base',k.resort,placement);
+    group.position.set(placement.x,placement.y,placement.z);group.rotation.y=placement.yaw;scene.add(group);landmarks.push(group);
     const box=new THREE.Box3().setFromObject(group),size=new THREE.Vector3();box.getSize(size);
     const focus=box.getCenter(new THREE.Vector3());focus.y=group.position.y+size.y*.46;
     landmarkViews.set(k.id,{focus,yaw:group.rotation.y,distance:Math.max(22,Math.hypot(size.x,size.z)*.70),kind:k.kind});
@@ -545,7 +547,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   }
   function stage(route,arrivalLift){
     helmet.reset();
-    const side=route.resort,place=data.summitPlaces[side];
+    const side=route.resort,place=navigation.summitSpawn(side);
     stopAt(route,place,side,arrivalLift||lifts.find(l=>l.meta.id===place.liftId),place.stationEnd,true);
   }
   function pushOff(turn=0,preferred,routeHeading){
@@ -593,7 +595,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     const route=data.routes.find(r=>r.id===side+'-classic');
     const at=end==='top'?lift.meta.points.at(-1):lift.meta.points[0];
     if(end==='top'){climate.arriveUpperStation(opts.time);environment();}
-    const place=end==='top'&&navigation.upperStation(lift.meta);
+    const place=end==='top'&&navigation.summitSpawn(side,lift.meta);
     if(place){
       stopAt(place.route,place,side,lift,end,navigation.isSummitStation(lift.meta));
     }else{
@@ -647,7 +649,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     moveCamera(dt,pose);
     guests.draw(sim.traffic.actors,camera.position);
     treesLag+=dt;if(treesLag>.40){refreshLOD();treesLag=0;}
-
+    if(ride)trailGuide.hide();
     else trailGuide.update(sim,navigation,opts.language,camera);
     if(!paused) snowAir.update(dt,conditions,camera.position,sim,opts.quality,isMiniTool);
     renderFrame();
@@ -710,8 +712,8 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     get nextFlag(){return details.nextFlag(sim.along);},
     get conditions(){return conditions;},
     get station(){return station;},
-    continueAtBase(line){
-      if(!sim.continueAtBase(line,baseTurn?.yaw??sim.travelHeading))return false;
+    continueAtBase(line,heading=baseTurn?.yaw??sim.travelHeading){
+      if(!sim.continueAtBase(line,heading))return false;
       baseTurn=null;sim.pivotRate=0;camHeading=sim.travelHeading;resetLook();
       fx.reset();pawSnow?.reset();snap=true;treesLag=1;details.setRoute(sim.freeSnowfront?null:sim.route);showScene();return true;
     },

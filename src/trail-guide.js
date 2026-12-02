@@ -114,7 +114,7 @@ function atUV(stencil,u,v){
   // stay level even where the piste falls away across the skier's line of sight.
   // The ray is only used while baking the mesh. The paint stays in world space.
   const point=t=>[p.x+t*dx,p.z+t*dz];
-  if(stencil.radial)return point(p.distance/(1-(v-.5)*1.32));
+  if(stencil.radial)return point(p.distance/(1-(v-.5)*(stencil.depth??1.32)));
   const clearance=t=>p.eye+t*dy-p.height(p.x+t*dx,p.z+t*dz);
   const far=p.distance*2.45,step=far/14;
   let near=0;
@@ -214,6 +214,10 @@ function approachFrame(site,track){
 }
 function layOutChoices(tracks,site,exits){
   if(!exits.length)return [];
+  if(site.type==='base')return exits.flatMap(option=>option.marks.map(mark=>({
+    option,center:mark.position,heading:mark.heading,turn:mark.turn,radial:true,depth:.92,
+    lateral:0,width:Math.min(6.6,mark.distance*.53),readingDistance:Math.max(4,mark.distance)
+  })));
   if(site.type==='summit')return exits.map(o=>radialStencil(site,o));
   const track=tracks.get(site.fromTrailId),{center,heading}=approachFrame(site,track);
   const count=exits.length,snowWidth=track?.width||30,spacing=Math.min(count>2?5.6:6.15,snowWidth*.76/count),width=Math.min(6.8,spacing*1.04);
@@ -243,10 +247,11 @@ export function createTrailGuide(scene,data,renderer,progress,detail){
       // Test both ends of the name/arrow unit. A label touching a side of
       // the viewport disappears as a unit instead of leaving a lone arrow.
       m.left=groundPoint(data,atUV(m,.105,.50));m.right=groundPoint(data,atUV(m,.895,.50));
-      m.mouth=finitePoint(m.option.position)?groundPoint(data,m.option.position):null;
+      m.mouth=site.type==='base'?m.center3:finitePoint(m.option.position)?groundPoint(data,m.option.position):null;
     }
     batch=makeGeometry(data,marks,detail);mesh=new THREE.Mesh(batch.geometry,ink.material);
-    mesh.name=(site.type==='summit'?'Piste summit · ':'Piste fork · ')+site.id;mesh.renderOrder=1;mesh.receiveShadow=true;root.add(mesh);
+    mesh.name=(site.type==='base'?'Snowfront exit · ':site.type==='summit'?'Piste summit · ':'Piste fork · ')+site.id;
+    mesh.renderOrder=1;mesh.receiveShadow=true;root.add(mesh);
   }
   function inView(point,sideLimit,verticalLimit){
     clipPoint.set(point.x,point.y,point.z,1).applyMatrix4(matrix);
@@ -256,10 +261,10 @@ export function createTrailGuide(scene,data,renderer,progress,detail){
   function update(sim,navigation,locale='zh',camera){
     const site=navigation?.nearbyChoices?.(sim);
     if(!site||!finitePoint(site.position)){root.visible=false;if(mesh)mesh.visible=false;return;}
-    const exits=uniqueExits(site);
-    // The observed incoming piste can change at one junction during free skiing.
-    // Its surveyed geometry owns the paint independently of the selected itinerary.
-    const nextKey=[site.type,site.siteId||site.id,site.fromTrailId||'',Math.round(site.approach*90),...exits.map(o=>[o.choiceId||o.routeId,o.name,o.en,o.difficulty,Math.round(o.heading*90),o.paintPosition||o.position].join('/'))].join('|');
+    const base=site.type==='base',exits=base?site.options:uniqueExits(site);
+    // A base connector site is cached with the actual departure lines. Junction
+    // signs instead key by the incoming piste, which can change in free skiing.
+    const nextKey=base?site:[site.type,site.siteId||site.id,site.fromTrailId||'',Math.round(site.approach*90),...exits.map(o=>[o.choiceId||o.routeId,o.name,o.en,o.difficulty,Math.round(o.heading*90),o.paintPosition||o.position].join('/'))].join('|');
     if(key!==nextKey){key=nextKey;load(site,exits);}
     else if(mesh&&terrainRevision!==detail?.revision){
       mesh.geometry.dispose();batch=makeGeometry(data,marks,detail);mesh.geometry=batch.geometry;lastMask='';

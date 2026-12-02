@@ -1,0 +1,52 @@
+/* Native controls stay in the host's coordinate system. Reserve their space
+   outside the app before rotating, so every overlay and hit target stays clear. */
+:root[data-tool-landscape] {
+  --tool-viewport-height: 100vh;
+  --tool-host-top: 0px;
+  --tool-host-right: 0px;
+  --tool-host-bottom: 0px;
+  --tool-host-left: 0px;
+  --tool-host-width: calc(100vw - var(--tool-host-left) - var(--tool-host-right));
+  --tool-host-height: calc(var(--tool-viewport-height) - var(--tool-host-top) - var(--tool-host-bottom));
+  --tool-vw: calc(var(--tool-host-width) / 100);
+  --tool-vh: calc(var(--tool-host-height) / 100);
+  --tool-safe-top: 0px;
+  --tool-safe-right: 0px;
+  --tool-safe-bottom: 0px;
+  --tool-safe-left: 0px;
+}
+@supports (height: 100dvh) {
+  :root[data-tool-landscape] {--tool-viewport-height: 100dvh}
+}
+@supports (top: env(safe-area-inset-top)) {
+  :root[data-tool-landscape] {
+    --tool-host-top: env(safe-area-inset-top, 0px);
+    --tool-host-right: env(safe-area-inset-right, 0px);
+    --tool-host-bottom: env(safe-area-inset-bottom, 0px);
+    --tool-host-left: env(safe-area-inset-left, 0px);
+  }
+}
+[data-tool-landscape] #app {
+  position:absolute;
+  top:var(--tool-host-top);
+  left:var(--tool-host-left);
+  width:var(--tool-host-width);
+  height:var(--tool-host-height);
+  min-width:0;
+  min-height:0;
+}
+/* Very short native windows must still allow access to the departure buttons. */
+[data-tool-landscape] #home {overflow-y:auto}
+@media (orientation:portrait) {
+  :root[data-tool-landscape] {
+    --tool-vw: calc(var(--tool-host-height) / 100);
+    --tool-vh: calc(var(--tool-host-width) / 100);
+  }
+  [data-tool-landscape] #app {
+    left:calc(100vw - var(--tool-host-right));
+    width:var(--tool-host-height);
+    height:var(--tool-host-width);
+    transform:rotate(90deg);
+    transform-origin:top left;
+  }
+}

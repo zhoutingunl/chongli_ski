@@ -77,7 +77,7 @@ def finish_rank_run(page,previous_metres):
       Object.assign(s,{along,x:f.x,z:f.z,ground:y,y,speed:1,heading:f.angle,travelHeading:f.angle,travel:650,elapsed:60});
       s.surface();
     }""")
-    page.locator('#base-actions:not([hidden])').wait_for()
+    page.locator('#base-summary:not([hidden])').wait_for()
     return page.evaluate('Math.round(window.testWorld.sim.travel)')
 
 def check_native(browser,origin,out):
@@ -98,10 +98,17 @@ def check_native(browser,origin,out):
     choose=lambda kind,value:panel.locator('[data-choice='+kind+'][data-value="'+value+'"]').tap()
     own=panel.locator('.ski-board-own')
     manual_submit=panel.locator('[data-act=rank-submit]')
-    restart=page.locator('#base-actions [data-act=restart]')
+    def open_finish():
+        page.locator('#base-summary').wait_for()
+        page.locator('#hud [data-act=pause]').tap()
+        page.locator('#pause-nav [data-act=finish]').tap()
+
+    def restart():
+        open_finish()
+        panel.locator('.finish-actions [data-act=restart]').tap()
 
     def open_base_records():
-        page.locator('#base-result').tap()
+        open_finish()
         panel.locator('.finish-actions [data-act=records]').tap()
 
     def assert_fallback(metres):
@@ -140,7 +147,7 @@ def check_native(browser,origin,out):
     assert rank_submits(page)==submits
     close()
 
-    restart.tap()
+    restart()
     metres+=finish_rank_run(page,metres)
     submits=submits+[['submit',1,999999+metres/1e9]]
     assert rank_submits(page)==submits
@@ -157,7 +164,7 @@ def check_native(browser,origin,out):
     page.set_viewport_size({'width':390,'height':844})
 
     page.evaluate("sessionStorage.setItem('testDenyRanks','1')")
-    restart.tap()
+    restart()
     metres+=finish_rank_run(page,metres)
     submits=submits+[['submit',1,999999+metres/1e9]]
     assert rank_submits(page)==submits
@@ -209,7 +216,8 @@ def check_native(browser,origin,out):
 def check_preview(browser,html):
     page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)
     page.add_init_script("localStorage.setItem('ridgeline.preferences.v1',JSON.stringify("+CONFIG+"));")
-    page.goto(html.as_uri(),wait_until='commit')
+    # The single-file build has enabled markup before its inline script runs.
+    page.goto(html.as_uri(),wait_until='load')
     panel=page.locator('#panel')
     page.locator('#home [data-act=environment]:enabled').tap(timeout=30000)
     panel.locator('[data-choice=artEnabled][data-value=on]').tap()

@@ -46,9 +46,10 @@ function placeControls(info) {
     bottom: safeArea && Number.isFinite(windowHeight) ? windowHeight - safeArea.bottom : 0,
     left: Math.max(safeArea?.left || 0, visible(gestureArea) ? gestureArea.right : 0)
   };
+  // The landscape wrapper reserves physical edge space outside the app.
+  const {style}=document.documentElement;
   for (const [edge, pixels] of Object.entries(edges)) {
-    if (Number.isFinite(pixels))
-      document.documentElement.style.setProperty('--tool-safe-'+edge, Math.max(0,pixels)+'px');
+    if (Number.isFinite(pixels))style.setProperty('--tool-host-'+edge, Math.max(0,pixels)+'px');
   }
 }
 

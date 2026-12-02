@@ -48,6 +48,21 @@ export function mapTapHandler(onPick,onOpen){
   return {reset,tap};
 }
 
+// Older WebViews do not support AbortController or the listener signal option.
+export function mapEventScope(target){
+  const listeners=[];
+  return {
+    listen(type,handler,options){
+      target.addEventListener(type,handler,options);
+      listeners.push([type,handler,options]);
+    },
+    clear(){
+      for(const [type,handler,options] of listeners)target.removeEventListener(type,handler,options);
+      listeners.length=0;
+    }
+  };
+}
+
 export function mapTerrainPoints(data){
   return [...data.allRoutes.flatMap(route=>route.points),...data.lifts.flatMap(lift=>lift.points),
     ...data.landmarks.map(({x,z})=>[x,z])];

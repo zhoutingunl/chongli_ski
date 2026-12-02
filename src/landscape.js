@@ -2,6 +2,7 @@ import {sceneHeader,scenicGround,scenicForest,scenicSky,scenicArchitecture} from
 import {artForest} from './art-forest.js';
 import {createTerrainDetail} from './terrain-detail.js';
 import {placePisteLights} from './piste-lighting.js';
+import {pistePoleMaterial} from './piste-pole-material.js';
 import * as THREE from 'three';
 import {HeightField,clamp,randomGenerator} from './mountain.js';
 import {loadData,loadForestImage} from './platform.js';
@@ -439,7 +440,7 @@ function makePisteLighting(scene,data) {
   }
   const texture=new THREE.CanvasTexture(map);texture.flipY=false;texture.colorSpace=THREE.NoColorSpace;
   const group=new THREE.Group();group.name='Night skiing lights';scene.add(group);
-  const poleMat=new THREE.MeshLambertMaterial({color:0x788088});
+  const poleMat=pistePoleMaterial(0x788088,.073*(1+Math.cos(Math.PI/5)),.95);
   const masts=new THREE.InstancedMesh(new THREE.CylinderGeometry(.073,.107,1,5),poleMat,lights.length);
   const fixtures=new THREE.InstancedMesh(new THREE.BoxGeometry(.90,.21,1.12),new THREE.MeshLambertMaterial({color:0xa5a8a7}),lights.length);
   const dummy=new THREE.Object3D(),points=[];

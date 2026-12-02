@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {clamp,mixAngle,randomGenerator} from './mountain.js';
 import {getSkiSigns} from './navigation.js';
 import {createWayfinding} from './wayfinding.js';
+import {pistePoleMaterial} from './piste-pole-material.js';
 
 function localInstances(scene,geometry,material,items) {
   const mesh=new THREE.InstancedMesh(geometry,material,items.length),object=new THREE.Object3D();
@@ -41,8 +42,9 @@ export function courseDetails(scene,data,navigation,modeledBuildings=new Set()) 
     }
   }
   const plank=new THREE.CylinderGeometry(.5,.55,1,6);
-  const batches=[localInstances(scene,plank,new THREE.MeshLambertMaterial({color:0xc45a3b}),poles),
-    localInstances(scene,plank,new THREE.MeshLambertMaterial({color:0xf3cf77}),caps)];
+  const minPlankWidth=Math.cos(Math.PI/6),maxPlankWidth=.58,capRatio=.066/.076;
+  const batches=[localInstances(scene,plank,pistePoleMaterial(0xc45a3b,minPlankWidth,maxPlankWidth),poles),
+    localInstances(scene,plank,pistePoleMaterial(0xf3cf77,minPlankWidth*capRatio,maxPlankWidth),caps)];
   const netCanvas=document.createElement('canvas');netCanvas.width=netCanvas.height=64;
   const nc=netCanvas.getContext('2d');nc.strokeStyle='rgba(206,68,36,.80)';nc.lineWidth=3.4;
   for(let i=0;i<=64;i+=16){nc.beginPath();nc.moveTo(i,0);nc.lineTo(i,64);nc.moveTo(0,i);nc.lineTo(64,i);nc.stroke();}
@@ -62,7 +64,7 @@ export function courseDetails(scene,data,navigation,modeledBuildings=new Set()) 
       }
     }
   }
-  batches.push(localInstances(scene,plank,new THREE.MeshLambertMaterial({color:0xc94b31}),netPoles));
+  batches.push(localInstances(scene,plank,pistePoleMaterial(0xc94b31,minPlankWidth,maxPlankWidth),netPoles));
   const ng=new THREE.BufferGeometry();ng.setAttribute('position',new THREE.Float32BufferAttribute(netPos,3));ng.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
   scene.add(new THREE.Mesh(ng,new THREE.MeshBasicMaterial({map:nt,side:THREE.DoubleSide,alphaTest:.43,transparent:false})));
   const gateCloth=new THREE.BufferGeometry();
@@ -72,7 +74,7 @@ export function courseDetails(scene,data,navigation,modeledBuildings=new Set()) 
   ],3));gateCloth.computeVertexNormals();
   const gateCount=Math.max(40,...(data.allRoutes||data.routes).map(r=>Math.ceil(r.length/190)+2));
   const flags=new THREE.InstancedMesh(gateCloth,new THREE.MeshLambertMaterial({side:THREE.DoubleSide}),gateCount);
-  const staffs=new THREE.InstancedMesh(plank,new THREE.MeshLambertMaterial({color:0x334856}),gateCount);
+  const staffs=new THREE.InstancedMesh(plank,pistePoleMaterial(0x334856,minPlankWidth,maxPlankWidth),gateCount);
   const gatePose=new THREE.Object3D(),flagColor=new THREE.Color();
   for(const mesh of [flags,staffs]){mesh.count=0;mesh.frustumCulled=false;scene.add(mesh);}
   let activeRoute=null;

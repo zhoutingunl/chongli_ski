@@ -5,6 +5,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {companionIds} from '../src/pet-config.js';
+import {landscapeMedia,landscapeStyles} from './xhs-landscape-css.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const {version}=JSON.parse(await readFile(path.join(root,'package.json'),'utf8'));
@@ -118,6 +119,8 @@ try{
     await Promise.all(companionIds.map(id=>readFile(path.join(petDir,id,'rig.js'))));
   }
   let html=(await source('index.html'))
+    .replace(/<html\b/,'<html data-tool-landscape')
+    .replace(/(<source media=")([^"]+)"/g,(_,prefix,media)=>prefix+landscapeMedia(media)+'"')
     .replace(/^.*(?:rel="canonical"|property="og:image").*\n/gm,'')
     .replace(/<button[^>]+data-act="fullscreen"[^>]*><\/button>/,'')
     .replace(/<main id="home">[\s\S]*?<\/main>/, home=>home.replace(/<button\b/g,'<button data-start-ready disabled'))
@@ -130,7 +133,9 @@ try{
   await writeFile(path.join(stage,'index.html'),html);
   const styles=(await Promise.all(['src/style.css','src/lobby.css','src/trail-map.css'].map(source))).join('\n');
   const license=await source('public/RidgeTitle-OFL.txt');
-  await writeFile(path.join(stage,'app.css'),'/*! '+license+' */\n'+adaptStyle(styles,await source('src/xhs/container.css')));
+  const overrides=await source('src/xhs/container.css');
+  await writeFile(path.join(stage,'app.css'),'/*! '+license+' */\n'+
+    adaptStyle(landscapeStyles(styles),landscapeStyles(overrides)+'\n'+await source('src/xhs/landscape.css')));
   const compatibility=await source('src/xhs/compat.js');
   await Promise.all([
     build({...common,entryPoints:['src/main.js'],outfile:path.join(stage,'app.js'),banner:{js:compatibility}}),

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {resortBuildingLabels,resortBuildingSpec} from './resort-buildings.js';
 import {crowdColours,daylightTraffic,passengerManifest} from './piste-traffic.js';
+import {clipHotelPlan} from './resort-placement.js';
+import {liftNumber,chairCapacity} from './lift-facility.js';
 
 // Local axes for a landmark: the front elevation looks along +Z, one unit is one metre.
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -10,9 +12,9 @@ const palette = new Map();
 let resortNight = 0;
 export function setResortNight(amount=0) {
   resortNight = THREE.MathUtils.clamp(amount,0,1);
-  for(const key of ['occupiedRoom','glazing','panorama']) {
+  for(const key of ['occupiedRoom','glazing','panorama','hotelRoom','hotelWindow','hotelLobby','hotelRailing']) {
     const m=materialCache.get(key);
-    if(m) m.emissiveIntensity=key==='occupiedRoom'?.18+1.74*resortNight:.13*resortNight;
+    if(m) m.emissiveIntensity=m.userData.surface==='occupiedRoom'?.18+1.74*resortNight:.13*resortNight;
   }
 }
 const tileMeters = { timber: 2.7, stone: 3.0, plaster: 4.8, glazing: 1, panorama: 1 };
@@ -32,6 +34,19 @@ function loadTexture(name, data = false) {
   return tex;
 }
 
+function liftDigits() {
+  if(typeof document==='undefined')return null;
+  const canvas=document.createElement('canvas');
+  canvas.width=640;canvas.height=96;
+  const ctx=canvas.getContext('2d');
+  ctx.font='700 71px Arial, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillStyle='#fff';
+  for(let i=0;i<10;i++)ctx.fillText(i,(i+.5)*64,50);
+  const map=new THREE.CanvasTexture(canvas);
+  map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;
+  return map;
+}
+
 function districtLabels() {
   if(typeof document==='undefined')return null;
   const canvas=document.createElement('canvas');
@@ -46,8 +61,85 @@ function districtLabels() {
   const map=new THREE.CanvasTexture(canvas);map.colorSpace=THREE.SRGBColorSpace;map.anisotropy=4;return map;
 }
 
+const hotelBays=24,hotelWidth=107,hotelPitch=hotelWidth/hotelBays,hotelFloor=3.17;
+const hotelWindowW=hotelPitch-.52,hotelWindowH=2.58;
+const hotelPatterns=new Map();
+const hotelSurfaces={hotelWindow:'glazing',hotelRoom:'occupiedRoom',hotelLobby:'glazing',hotelRailing:'panorama',hotelWindowReveal:'metal'};
+
+// Coverage textures filter the narrow trim on no-MSAA renderers. They are
+// separate from the original glazing/room art, so sampling the trim does not
+// blur the texture or remove windows, night lighting, or glass transparency.
+function hotelPattern(kind){
+  if(hotelPatterns.has(kind))return hotelPatterns.get(kind);
+  const w=256,h=128,data=new Uint8Array(w*h*4),rail=kind==='railing',lobby=kind==='lobby';
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const cell=(l,b,r,t)=>Math.max(0,Math.min(x+1,r*w)-Math.max(x,l*w))*Math.max(0,Math.min(y+1,t*h)-Math.max(y,b*h));
+    let frame,detail=0,coverage=1;
+    if(rail){
+      const post=.077*.5/hotelPitch,top=cell(0,1.1325/1.1875,1,1);
+      frame=top+cell(0,.135/1.1875,post,1.1325/1.1875)+cell(1-post,.135/1.1875,1,1.1325/1.1875);
+      detail=cell(.06/hotelPitch,.30/1.1875,1-.06/hotelPitch,1.06/1.1875);
+    }else if(lobby){
+      frame=1-cell(.052/2.6,.045/1.65,1-.052/2.6,1-.045/1.65);
+    }else{
+      const pw=hotelPitch,ph=hotelFloor;
+      const outerX=.5-(hotelWindowW+.14)/2/pw,outerY=.5-(hotelWindowH+.14)/2/ph;
+      const l=outerX+.115/pw,b=outerY+.115/ph,r=1-l,t=1-b;
+      const crossX=.5-hotelWindowW*.12/pw,crossY=.5+hotelWindowH*.21/ph;
+      const xl=crossX-.036/pw,xr=crossX+.036/pw,yl=crossY-.033/ph,yr=crossY+.033/ph;
+      coverage=cell(outerX,outerY,1-outerX,1-outerY);
+      frame=coverage-cell(l,b,r,t);
+      detail=cell(xl,b,xr,t)+cell(l,yl,r,yr)-cell(xl,yl,xr,yr);
+    }
+    const i=(y*w+x)*4;
+    data[i]=Math.round(frame*255);data[i+1]=Math.round(detail*255);data[i+2]=Math.round(coverage*255);data[i+3]=255;
+  }
+  const map=new THREE.DataTexture(data,w,h);
+  if(rail||lobby)map.wrapS=THREE.RepeatWrapping;
+  if(lobby)map.wrapT=THREE.RepeatWrapping;
+  map.generateMipmaps=true;map.magFilter=THREE.LinearFilter;map.minFilter=THREE.LinearMipmapLinearFilter;
+  map.anisotropy=8;map.needsUpdate=true;
+  hotelPatterns.set(kind,map);return map;
+}
+
+function filterHotelGlass(material,key){
+  const rail=key==='hotelRailing',kind=rail?'railing':key==='hotelLobby'?'lobby':'window';
+  const pattern=hotelPattern(kind),frameColor=color(rail?'#808c92':kind==='lobby'?'#364451':'#485055'),mullionColor=color('#59646a');
+  material.customProgramCacheKey=()=>`genting-glass-${kind}`;
+  material.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,{hotelPattern:{value:pattern},hotelFrame:{value:frameColor},hotelMullion:{value:mullionColor}});
+    shader.vertexShader='attribute vec2 hotelUv; varying vec2 vHotelUv;\n'+shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\n vHotelUv=hotelUv;');
+    shader.fragmentShader='uniform sampler2D hotelPattern; uniform vec3 hotelFrame,hotelMullion; varying vec2 vHotelUv;\n'+shader.fragmentShader
+      .replace('#include <color_fragment>',`#include <color_fragment>
+        vec3 hotelCoverage=texture2D(hotelPattern,vHotelUv).rgb;
+        ${rail?`float glassWeight=hotelCoverage.g*.74;
+        float hotelMetal=hotelCoverage.r/max(hotelCoverage.r+glassWeight,.001);
+        diffuseColor.a*=hotelCoverage.r+glassWeight;
+        diffuseColor.rgb=mix(diffuseColor.rgb,hotelFrame,hotelMetal);`
+        :`vec2 hotelTrim=hotelCoverage.rg/max(hotelCoverage.b,.001);
+        float hotelMetal=clamp(hotelTrim.r+hotelTrim.g,0.,1.);
+        diffuseColor.a*=hotelCoverage.b;
+        diffuseColor.rgb=diffuseColor.rgb*(1.-hotelMetal)+hotelFrame*hotelTrim.r+hotelMullion*hotelTrim.g;`}`)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n roughnessFactor=mix(roughnessFactor,.5,hotelMetal);')
+      .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\n metalnessFactor=mix(metalnessFactor,.31,hotelMetal);')
+      .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n totalEmissiveRadiance*=1.-hotelMetal;');
+  };
+}
+
 function getMaterial(key) {
   if (materialCache.has(key)) return materialCache.get(key);
+  if(Object.prototype.hasOwnProperty.call(hotelSurfaces,key)){
+    const material=getMaterial(hotelSurfaces[key]).clone();
+    if(key==='hotelRailing')material.opacity=1; // coverage includes the original glass opacity
+    if(key==='hotelWindow'||key==='hotelRoom'){
+      material.transparent=true;
+      material.depthWrite=false; // only the window opening, not its padded border
+    }
+    if(key!=='hotelWindowReveal')filterHotelGlass(material,key);
+    materialCache.set(key,material);
+    return material;
+  }
   const options = { vertexColors: true, roughness: 0.79, metalness: 0.03 };
   if (['timber', 'stone', 'plaster'].includes(key)) {
     options.map = loadTexture(key);
@@ -74,6 +166,10 @@ function getMaterial(key) {
     options.alphaTest = 0.3;
     options.roughness = 0.75;
     options.side = THREE.DoubleSide;
+  } else if (key === 'flagCloth') {
+    options.side=THREE.DoubleSide;
+  } else if (key === 'liftNumber') {
+    options.map=liftDigits();options.alphaTest=.32;
   } else if (key === 'districtLabel') {
     options.map=districtLabels();options.alphaTest=.27;
     options.polygonOffset=true;
@@ -107,7 +203,7 @@ class Builder {
     build();
     this.transform = old;
   }
-  face(key, tint, xyz, uv) {
+  face(key, tint, xyz, uv, hotelUv) {
     if (!this.data.has(key)) this.data.set(key, {pos: [], norm: [], col: [], uv: [], ix: []});
     const d = this.data.get(key);
     const pts = xyz.map(p => V(...p).applyMatrix4(this.transform));
@@ -121,6 +217,7 @@ class Builder {
     for (let i=0; i<pts.length; i++) {
       const p = pts[i], rgb = shade || color(tint[i]);
       d.pos.push(p.x,p.y,p.z); d.norm.push(n.x,n.y,n.z); d.col.push(rgb.r,rgb.g,rgb.b); d.uv.push(...st[i]);
+      if(hotelUv)(d.hotelUv??=[]).push(...hotelUv[i]);
     }
     d.ix.push(base,base+1,base+2);
     if (pts.length===4) d.ix.push(base,base+2,base+3);
@@ -159,10 +256,14 @@ class Builder {
       geo.setAttribute('normal',new THREE.Float32BufferAttribute(buf.norm,3));
       geo.setAttribute('color',new THREE.Float32BufferAttribute(buf.col,3));
       geo.setAttribute('uv',new THREE.Float32BufferAttribute(buf.uv,2));
+      if(buf.hotelUv)geo.setAttribute('hotelUv',new THREE.Float32BufferAttribute(buf.hotelUv,2));
       geo.setIndex(buf.ix); geo.computeBoundingSphere();
       const mesh=new THREE.Mesh(geo,getMaterial(key));
-      mesh.castShadow=key!=='distant' && key!=='lettering' && key!=='districtLabel' && key!=='cabinGlass' && key!=='panorama';
-      mesh.receiveShadow=key!=='lettering'&&key!=='districtLabel';
+      // Keep the building/slab shadows, not the paper-thin facade trim.
+      mesh.castShadow=!buf.hotelUv&&!['distant','lettering','liftNumber','districtLabel','cabinGlass','panorama','hotelWindowReveal'].includes(key);
+      mesh.receiveShadow=!['lettering','liftNumber','districtLabel'].includes(key);
+      // These rooms are behind the tinted, non-depth-writing wind screens.
+      if(key==='hotelWindow'||key==='hotelRoom')mesh.renderOrder=-1;
       mesh.name=key; g.add(mesh);
     }
     return g;
@@ -386,10 +487,10 @@ function forecourtFlag(b,x,z,resort,angle) {
     b.rod([0,.05,0],[0,.38,0],.135,'#6e7979','metal',7);
     const tint=resort==='genting'?'#ad3541':'#9c5233';
     const edge=[[0,1.79,0],[.58,1.67,.07],[1.08,1.91,.02],[.98,3.64,-.029],[.64,4.02,.022],[0,4.12,0]];
-    b.face('solid',tint,[edge[0],edge[1],edge[4],edge[5]]);
-    b.face('solid',tint,[edge[1],edge[2],edge[3],edge[4]]);
-    b.face('solid',tint,[edge[5],edge[4],edge[1],edge[0]]);
-    b.face('solid',tint,[edge[4],edge[3],edge[2],edge[1]]);
+    // One double-sided surface: reversing the warped quad used a second
+    // diagonal through the cloth, leaving nearly coincident triangles.
+    b.face('flagCloth',tint,[edge[0],edge[1],edge[4],edge[5]]);
+    b.face('flagCloth',tint,[edge[1],edge[2],edge[3],edge[4]]);
     sign(b,resort==='genting'?15:14,.50,3.34,.078,.83,.52,'#f1e3bd');
   });
 }
@@ -443,23 +544,50 @@ function wanlongBase(b) {
   for(const [x,a] of [[-24,.15],[-21.82,-.18],[18,.42]]) forecourtFlag(b,x,21.0,'wanlong',a);
 }
 
-function balconyFront(b,center,width,z,base,levels,cols,warm=false) {
-  const pitch=width/cols, floorH=3.17;
-  for(let f=0;f<levels;f++) {
-    const y=base+f*floorH;
-    for(let k=0;k<cols;k++) windowBay(b,center+(k-(cols-1)/2)*pitch,y+1.38,z,pitch-.52,2.58,k*3+f, true);
+const bayGlass=['#b2c3c7','#c7c4ad','#a7bbc2','#b7c5c5','#c5c8c3','#96a9b2'];
+const glassUv=(l,r,b=0,t=1)=>[[l,b],[r,b],[r,t],[l,t]];
+
+function hotelBalconies(b,center,z,base){
+  const width=hotelWidth,pitch=hotelPitch,cols=hotelBays;
+  for(let f=0;f<6;f++){
+    const y=base+f*hotelFloor;
     b.box(center,y-.03,z+.65,width+.3,.34,1.61,'#9d968c'); b.box(center,y+.16,z+.7,width+.33,.08,1.62,ice);
-    // Slender metal rails with individual tinted wind screens are set off the wall.
-    b.box(center,y+1.16,z+1.39,width,.055,.075,warm?'#63554b':pewter,'metal');
-    for(let k=0;k<=cols;k++) {
-      const x=center+(k-cols/2)*pitch;
-      b.box(x,y+.65,z+1.4,.077,1.03,.07,pewter,'metal');
-      if(k<cols) pane(b,x+pitch/2,y+.68,z+1.38,pitch-.12,.76,'#9faeb1','panorama',(f+k)*.115);
+    for(let k=0;k<cols;k++){
+      const x=center+(k-cols/2)*pitch,mid=x+pitch*.5,seed=k*3+f,lit=seed%8===0;
+      // One front surface per room. The two mullions used to have overlapping
+      // coplanar faces at each intersection; now the mask gives them one owner.
+      const w=hotelWindowW+.14,h=hotelWindowH+.14,l=mid-w/2,r=mid+w/2,lo=y+1.38-h/2,hi=lo+h;
+      const back=z-.19,front=z+.10,trim='#485055';
+      b.face('hotelWindowReveal',trim,[[l,lo,back],[l,lo,front],[l,hi,front],[l,hi,back]]);
+      b.face('hotelWindowReveal',trim,[[r,lo,front],[r,lo,back],[r,hi,back],[r,hi,front]]);
+      b.face('hotelWindowReveal',trim,[[l,hi,front],[r,hi,front],[r,hi,back],[l,hi,back]]);
+      b.face('hotelWindowReveal',trim,[[l,lo,back],[r,lo,back],[r,lo,front],[l,lo,front]]);
+      const u=lit?0:(seed*.173)%1,span=lit?1:.28;
+      const ux=.5*(pitch/(w-.23)-1)*span,uy=.5*(hotelFloor/(h-.23)-1);
+      // Pad out to the full bay so the mip chain also filters the silhouette.
+      const bot=y+1.38-hotelFloor/2,topWindow=bot+hotelFloor;
+      b.face(lit?'hotelRoom':'hotelWindow',lit?'#dbd5c1':bayGlass[seed%bayGlass.length],
+        [[x,bot,front],[x+pitch,bot,front],[x+pitch,topWindow,front],[x,topWindow,front]],glassUv(u-ux,u+span+ux,-uy,1+uy),unitUv);
+      // The rail and tinted wind screens share a front surface; the slab is
+      // still solid and the glazing has the original independent texture UVs.
+      const start=k===0?-.0385/pitch:0,end=k===cols-1?1+.0385/pitch:1,rz=z+1.435;
+      const xl=x+start*pitch,xr=x+end*pitch,top=y+1.1875,a=(f+k)*.115;
+      const railU=s=>a+(s*pitch-.06)/(pitch-.12)*.28;
+      b.face('hotelRailing','#9faeb1',[[xl,y,rz],[xr,y,rz],[xr,top,rz],[xl,top,rz]],
+        glassUv(railU(start),railU(end),-.30/.76,(1.1875-.30)/.76),glassUv(start,end));
     }
   }
 }
 
-function districtMassing(b,polygon,ground,top,wall) {
+function hotelLobbyBand(b,x,z,width,height,y,cols,rows,tint){
+  const left=x-width/2,right=x+width/2,top=y+height;
+  b.box(x,y+height/2,z-.114,width+.17,height+.17,.14,frame,'metal');
+  const front=z+.008;
+  b.face('hotelLobby',tint,[[left,y,front],[right,y,front],[right,top,front],[left,top,front]],
+    unitUv,[[0,0],[cols,0],[cols,rows],[0,rows]]);
+}
+
+function footprintMassing(b,polygon,ground,top,wall,windows=false) {
   if(polygon.length<3)return;
   const plan=polygon.slice();
   const area=signedPlanArea(plan);
@@ -478,6 +606,13 @@ function districtMassing(b,polygon,ground,top,wall) {
     for(let j=0;j<n;j++){
       const u=j/n,v=(j+1)/n,ax=x+dx*u,az=z+dz*u,bx=x+dx*v,bz=z+dz*v;
       b.face('plaster',wall,[[ax,ground(ax,az),az],[bx,ground(bx,bz),bz],[bx,top,bz],[ax,top,az]]);
+    }
+    if(windows&&length>9){
+      const w=length-3;
+      b.pose((x+nx)/2,0,(z+nz)/2,Math.atan2(-dz,dx),()=>{
+        for(let floor=top-11.5;floor<top-2;floor+=3.17)
+          glassFront(b,0,.18,w,1.5,floor,Math.max(2,Math.round(w/3.8)),1,'#adbfc4');
+      });
     }
   }
 }
@@ -543,7 +678,7 @@ function districtBuilding(batch,building,spec,heightAt){
   },{score:-Infinity,i:long}).i:-1;
   const shell=batch.shell,b=batch.facades;
   shell.pose(x-batch.x,y,z-batch.z,0,()=>{
-    districtMassing(shell,plan,(u,v)=>Math.min(-.2,heightAt(x+u,z+v)-y-.65),top,style.wall);
+    footprintMassing(shell,plan,(u,v)=>Math.min(-.2,heightAt(x+u,z+v)-y-.65),top,style.wall);
     if(style.ridge&&plan.length===4)pitchedQuad(shell,plan,long,top,style.roof);
   });
   b.pose(x-batch.x,y,z-batch.z,0,()=>{
@@ -619,12 +754,17 @@ export function createResortDistricts(data){
   return {groups,modeled,locate};
 }
 
-function gentingBase(b) {
+function gentingBase(b,{plan,localGround}={}) {
   // The long ski-facing, balconied facade sits on the ski centre and its stepped terrace.
-  flatBlock(b,25,-9.5,118,30,11.15,'#ddd4c5','#6e6e69');
-  flatBlock(b,25,-13.8,114,24,32.35,'#ded7c9','#737574');
+  const eave=11.03;
+  if(plan)footprintMassing(b,plan,(x,z)=>Math.min(-.1,localGround(x,z)-.45),eave,'#ddd4c5');
+  else flatBlock(b,25,-9.5,118,30,11.15,'#ddd4c5','#6e6e69');
+  const upperDepth=plan?16.4:24,upperZ=plan?-9.7:-13.8,wallFace=upperZ+upperDepth/2;
+  flatBlock(b,25,upperZ,114,upperDepth,32.35,'#ded7c9','#737574');
   b.box(25,4.63,5.73,117.5,8.43,.81,'#a49988','stone');
-  balconyFront(b,25,107,-1.61,11.06,6,24);
+  // Anchor the window frames outside the actual wall instead of keeping a
+  // fixed offset that embeds the mapped hotel's panels in the plaster.
+  hotelBalconies(b,25,wallFace+.19,11.06);
   for(const x of [-27,-5.4,17.4,39.25,61.7,78.7]) {
     b.box(x,20.91,-.79,1.03,20.5,2.52,'#c1bbae','plaster');
   }
@@ -632,41 +772,51 @@ function gentingBase(b) {
   // Exposed upper floor signage matches the mountain-side hotel approach.
   b.box(24.8,31.58,-1.42,111.1,2.67,.51,'#d4cdc0');
   sign(b,7,3.7,31.68,-1.10,18.7,3.01,'#a82e29'); sign(b,8,47.7,31.63,-1.08,24.2,2.2,'#a42a28');
-  glassFront(b,25,6.20,111.8,3.21,6.89,41,2,'#a4bdc7');
+  hotelLobbyBand(b,25,6.32,111.8,3.21,6.89,41,2,'#a4bdc7');
   for(const x of [-30,-12,7.24,26.4,45.55,64.26,80.73]) b.box(x,4.17,6.42,.82,8.34,1.00,'#a69c8c','plaster');
   b.box(-1.1,5.08,7.11,40,.54,4.02,'#6f7170'); b.box(-1.1,5.43,7.12,40.22,.19,4.13,ice);
   entrance(b,-1.1,6.31,28.5); sign(b,6,-1.1,6.24,6.46,11.6,1.48,'#ebe6d9','#525d5e');
   for(const [x,w] of [[-22.6,11.55],[27.4,18.5],[54.3,22.1],[75.1,10.5]]) {
-    glassFront(b,x,6.23,w,3.43,.63,Math.round(w/2.35),2,'#bcc1bf');
+    const bays=Math.round(w/2.35);
+    hotelLobbyBand(b,x,6.32,w,3.43,.63,bays,2,'#bcc1bf');
   }
-  sign(b,13,52.8,4.95,6.33,9.0,1.2,'#f0e7da','#455d6c');
-  sign(b,3,-22.5,4.88,6.33,7.0,1.14,'#e6ddc7','#5b554a');
+  sign(b,13,52.8,4.95,6.35,9.0,1.2,'#f0e7da','#455d6c');
+  sign(b,3,-22.5,4.88,6.35,7.0,1.14,'#e6ddc7','#5b554a');
   b.box(53.3,-4.37,9.08,26.0,9.12,6.6,'#b9b3a6','stone');
   b.box(53.3,.24,9.08,26.18,.14,6.72,ice);
   for(const x of [44.2,49.7,55.2,60.7]) deckTable(b,x,9.14);
   rail(b,53.3,12.21,24.6,.3,true);
-  // The hotel bends around its courtyard behind the piste frontage; these wings connect
-  // the uphill lobby to the mapped hotel point near the centre of the complex.
-  for(const [x,depth] of [[-22.2,46],[69.1,53]]) {
-    flatBlock(b,x,-(30+depth/2),16.4,depth,23.8,'#d3cec2','#777875');
-    for(const side of [-1,1]) b.pose(x+side*8.28,0,-(30+depth/2),side*Math.PI/2,()=>{
-      const cols=side>0?10:9;
-      for(let f=0;f<6;f++) for(let k=0;k<cols;k++) windowBay(b,(k-(cols-1)/2)*depth/(cols+.5),4.18+f*3.16,0,2.35,1.95,k+f,false);
-    });
+  // Retain the detailed ski-facing entrance. Behind it, use simplified wings
+  // within the mapped plan. Heights and window rhythm remain graphic estimates.
+  if(plan){
+    const rear=clipHotelPlan(plan,1,-20,true);
+    // Abut the lower shell exactly; the old .01m overlap was coplanar.
+    footprintMassing(b,clipHotelPlan(rear,0,14,true),()=>eave,23.8,'#d3cec2',true);
+    footprintMassing(b,clipHotelPlan(rear,0,70,false),()=>eave,23.8,'#d3cec2',true);
+  }else{
+    for(const [x,depth] of [[-22.2,46],[69.1,53]]) {
+      flatBlock(b,x,-(30+depth/2),16.4,depth,23.8,'#d3cec2','#777875');
+      for(const side of [-1,1]) b.pose(x+side*8.28,0,-(30+depth/2),side*Math.PI/2,()=>{
+        const cols=side>0?10:9;
+        for(let f=0;f<6;f++) for(let k=0;k<cols;k++) windowBay(b,(k-(cols-1)/2)*depth/(cols+.5),4.18+f*3.16,0,2.35,1.95,k+f,false);
+      });
+    }
+    flatBlock(b,22.8,-69.2,77.6,14.5,15.05,'#cbc6b9','#7a7c77');
+    glassFront(b,23,-61.88,70.1,9.54,3.45,26,4,'#bcc8c9');
+    for(const x of [-34,84]) b.pose(x,0,-9.4,(x<0?-1:1)*Math.PI/2,()=>glassFront(b,0,.03,25.2,5.1,4.35,8,3));
   }
-  flatBlock(b,22.8,-69.2,77.6,14.5,15.05,'#cbc6b9','#7a7c77');
-  glassFront(b,23,-61.88,70.1,9.54,3.45,26,4,'#bcc8c9');
-  for(const x of [-34,84]) b.pose(x,0,-9.4,(x<0?-1:1)*Math.PI/2,()=>glassFront(b,0,.03,25.2,5.1,4.35,8,3));
   plaza(b,60,11.85);
   for(const [x,a] of [[-20.5,.22],[-17.85,-.42],[23.8,-.18]]) forecourtFlag(b,x,14.15,'genting',a);
 }
 
-export function createLandmark(kind,resort) {
+export function createLandmark(kind,resort,placement) {
   const b=new Builder();
   if (kind==='summit' || kind==='lodge') {
     (resort==='genting' ? gentingSummit : wanlongSummit)(b);
+  } else if(resort==='genting') {
+    gentingBase(b,placement);
   } else {
-    (resort==='genting' ? gentingBase : wanlongBase)(b);
+    wanlongBase(b);
   }
   const model=b.group();
   model.name=`${resort}-${kind}`;
@@ -704,7 +854,22 @@ function shell(b,levels,key='metal',cap=true) {
   }
 }
 
-function station(b,p,yaw,resort,isLow) {
+function stationPlate(b,number,resort){
+  // The number is mapped, while the plate design is an in-game wayfinding aid.
+  const tint=resort==='genting'?'#a63237':'#b95428';
+  b.box(0,5.22,10.30,3.60,.93,.16,'#35434a','metal');
+  b.box(-1.65,5.22,10.395,.15,.76,.032,tint,'solid');
+  sign(b,resort==='genting'?10:9,-.37,5.22,10.41,1.93,.52,'#fbf2dd');
+  b.box(.77,5.22,10.404,.027,.54,.027,'#b6bdba','solid');
+  const width=.36,gap=.025;
+  for(let i=0;i<number.length;i++){
+    const x=1.20+(i-(number.length-1)/2)*(width+gap),u=Number(number[i])/10;
+    b.face('liftNumber','#fff0d6',[[x-width/2,4.91,10.432],[x+width/2,4.91,10.432],
+      [x+width/2,5.53,10.432],[x-width/2,5.53,10.432]],[[u+.001,0],[u+.099,0],[u+.099,1],[u+.001,1]]);
+  }
+}
+
+function station(b,p,yaw,resort,isLow,number) {
   b.pose(p.x,p.y,p.z,yaw,()=>{
     const paint=resort==='genting'?'#ac3538':'#cf672e';
     b.box(0,-.28,0,8.65,1.18,16.8,'#d3c8b9','plaster');
@@ -733,7 +898,8 @@ function station(b,p,yaw,resort,isLow) {
       const x=3.75+k*1.15; b.rod([x,.18,-6.15],[x,1.14,-6.15],.079,'#939d9d');
       b.rod([x-.22,.75,-6.15],[x+.31,.83,-5.84],.043,'#b4bfc0');
     }
-    sign(b,resort==='genting'?10:9,0,5.25,10.23,3.92,.76,'#f1e8d3');
+    if(number)stationPlate(b,number,resort);
+    else sign(b,resort==='genting'?10:9,0,5.25,10.23,3.92,.76,'#f1e8d3');
   });
 }
 
@@ -795,9 +961,12 @@ function cabin(b,paint,resort) {
   sign(b,resort==='genting'?15:14,0,-3.14,1.00,1.16,.36,'#f6eedc');
 }
 
-function chair(b,resort,bubble) {
+const chairWidth=seats=>seats===6?4.08:2.94;
+const chairPitch=seats=>(chairWidth(seats)-.14)/seats;
+
+function chair(b,resort,bubble,seats) {
   hanger(b);
-  const wide=2.94, sideX=wide/2, seatColor=resort==='genting'?'#a33337':'#c76a32';
+  const wide=chairWidth(seats), sideX=wide/2, seatColor=resort==='genting'?'#a33337':'#c76a32';
   b.rod([0,-1.34,0],[0,-1.56,-.06],.078,'#858e8b');
   b.rod([-sideX,-1.57,-.05],[sideX,-1.57,-.05],.071,'#8d9997');
   for(const sign of [-1,1]) {
@@ -809,11 +978,17 @@ function chair(b,resort,bubble) {
   }
   b.box(0,-3.07,-.02,wide,.18,1.00,seatColor,'metal'); b.box(0,-2.74,-.48,wide,.72,.17,seatColor,'metal');
   b.rod([-sideX,-2.68,.5],[sideX,-2.68,.5],.055,'#a7b2ae');
-  for(let j=0;j<4;j++) {const x=(j-1.5)*.7; b.box(x,-2.966,-.03,.65,.077,.86,'#525d64','metal'); b.box(x,-2.70,-.374,.645,.54,.058,'#546069','metal'); }
-    for(const x of [-.74,.74]) {
-      b.rod([x,-2.68,.50],[x,-3.80,.68],.041,'#7f8d8c');
-      b.rod([x-.34,-3.8,.68],[x+.34,-3.8,.68],.042,'#647476');
-    }
+  const pitch=chairPitch(seats);
+  for(let j=0;j<seats;j++) {
+    const x=(j-(seats-1)/2)*pitch;
+    b.box(x,-2.966,-.03,pitch-.05,.077,.86,'#525d64','metal');
+    b.box(x,-2.70,-.374,pitch-.055,.54,.058,'#546069','metal');
+  }
+  for(let j=0;j<seats/2;j++) {
+    const x=(j-(seats/2-1)/2)*pitch*2;
+    b.rod([x,-2.68,.50],[x,-3.80,.68],.041,'#7f8d8c');
+    b.rod([x-.34,-3.8,.68],[x+.34,-3.8,.68],.042,'#647476');
+  }
   if(bubble) {
     const curve=[[-.66,-2.68],[-.79,-2.12],[-.70,-1.82],[-.42,-1.57],[.02,-1.50],[.49,-1.66],[.75,-1.98]];
     for(let i=0;i<curve.length-1;i++) {
@@ -939,7 +1114,7 @@ function lowRing(b,profile) {
     b.face(farSurface,profile.at(-1)[4],[hi[0],hi[i],hi[i+1]]);
   }
 }
-function distantVehicle(b,style,resort) {
+function distantVehicle(b,style,resort,seats) {
   const paint=resort==='genting'?'#bc363d':'#d26c33';
   const steel='#889394';
   ribbon(b,[0,0,0],[.40,-.23,.06],.115,steel);
@@ -951,12 +1126,14 @@ function distantVehicle(b,style,resort) {
     b.face(farSurface,'#35454c',[[-.031,-2.85,1.012],[.031,-2.85,1.012],[.031,-1.64,.925],[-.031,-1.64,.925]]);
     return;
   }
-  b.box(0,-3.06,-.02,2.95,.19,1.04,paint,farSurface);
-  b.box(0,-2.75,-.47,2.94,.63,.14,'#4d5c65',farSurface);
-  ribbon(b,[-1.46,-1.54,-.04],[1.46,-1.54,-.04],.113,steel);
-  for(const x of [-1.46,1.46]) ribbon(b,[x,-1.54,-.04],[x,-3.02,-.51],.12,steel);
-  ribbon(b,[-1.45,-2.65,.5],[1.45,-2.65,.5],.092,'#99a2a1');
-  for(const x of [-.72,.72]) {
+  const wide=chairWidth(seats),half=wide/2;
+  b.box(0,-3.06,-.02,wide,.19,1.04,paint,farSurface);
+  b.box(0,-2.75,-.47,wide,.63,.14,'#4d5c65',farSurface);
+  ribbon(b,[-half,-1.54,-.04],[half,-1.54,-.04],.113,steel);
+  for(const x of [-half,half]) ribbon(b,[x,-1.54,-.04],[x,-3.02,-.51],.12,steel);
+  ribbon(b,[-half,-2.65,.5],[half,-2.65,.5],.092,'#99a2a1');
+  for(let j=0;j<seats/2;j++) {
+    const x=(j-(seats/2-1)/2)*chairPitch(seats)*2;
     ribbon(b,[x,-2.65,.50],[x,-3.65,.68],.074,steel);
     b.face(farSurface,'#516166',[[x-.34,-3.69,.72],[x+.34,-3.69,.72],[x+.34,-3.63,.72],[x-.34,-3.63,.72]]);
   }
@@ -964,7 +1141,7 @@ function distantVehicle(b,style,resort) {
     const cap=[[-.71,-2.57],[-.78,-2.05],[-.43,-1.58],[.18,-1.51],[.69,-1.92]];
     for(let i=0;i<cap.length-1;i++) {
       const [z0,y0]=cap[i], [z1,y1]=cap[i+1];
-      b.face(farSurface,i<2?'#6d8289':'#9aa9aa',[[-1.49,y0,z0],[-1.49,y1,z1],[1.49,y1,z1],[1.49,y0,z0]]);
+      b.face(farSurface,i<2?'#6d8289':'#9aa9aa',[[-half,y0,z0],[-half,y1,z1],[half,y1,z1],[half,y0,z0]]);
     }
   }
 }
@@ -994,7 +1171,7 @@ function distantStation(b,ground,yaw,resort) {
 
 // Each line has one low-detail structure mesh. Its index is rebuilt only when supports
 // enter or leave the near band. The detailed local structures keep their surveyed heights.
-function lineStructures(line,resort,group) {
+function lineStructures(line,resort,group,number) {
   const far=new Builder(), parts=[];
   for(let i=0;i<line.ground.length;i++) {
     const ground=line.ground[i],d=line.headings[i],yaw=Math.atan2(d.x,d.z),h=line.tops[i].y-ground.y;
@@ -1002,7 +1179,7 @@ function lineStructures(line,resort,group) {
     const high=new Builder(),offset=far.data.get(farSurface)?.ix.length||0;
     if(end) {
       const angle=yaw+(i===0?Math.PI:0);
-      station(high,ground,angle,resort,i===0); distantStation(far,ground,angle,resort);
+      station(high,ground,angle,resort,i===0,number); distantStation(far,ground,angle,resort);
     } else {
       tower(high,ground,yaw,h); distantTower(far,ground,yaw,h);
     }
@@ -1053,12 +1230,12 @@ function carrierFrustum(camera) {
   }
   return state.frustum;
 }
-function vehicleTemplate(style,resort,far) {
-  const key=`${style}-${resort}-${far}`;
+function vehicleTemplate(style,resort,far,seats) {
+  const key=`${style}-${resort}-${far}-${seats}`;
   if(!vehicleTemplates.has(key)) {
     const b=new Builder();
-    if(far) distantVehicle(b,style,resort);
-    else if(style==='chair' || style==='bubble') chair(b,resort,style==='bubble');
+    if(far) distantVehicle(b,style,resort,seats);
+    else if(style==='chair' || style==='bubble') chair(b,resort,style==='bubble',seats);
     else cabin(b,style==='gold'?'#d08a39':resort==='genting'?'#be3338':'#d06433',resort);
     vehicleTemplates.set(key,b.group());
   }
@@ -1095,7 +1272,9 @@ function passengerModel(colour,openChair){
 // position returned by seatAt and getRide is the passenger's eye position on the rising rope.
 export function createLift({points,resort='wanlong',type,kind,id='',name='',bubble=false,mixed=false,heightAt,validatedSupports=false,random=Math.random}) {
   const line=prepareLine(points,heightAt,validatedSupports),group=new THREE.Group();group.name=name||`${resort}-lift`;
-  const locateStructures=lineStructures(line,resort,group);
+  const number=liftNumber(name),seats=chairCapacity(id),cabinSeats=4;
+  const maxSeats=Math.max(seats,cabinSeats);
+  const locateStructures=lineStructures(line,resort,group,number);
   group.add(wire(line));
   const mode=type||kind||'gondola';
   mixed=mixed || mode==='mixed' || id==='w469393391' || (resort==='genting' && /^(1|一)索$/.test(name));
@@ -1108,7 +1287,7 @@ export function createLift({points,resort='wanlong',type,kind,id='',name='',bubb
     if(far && style==='gold') style='cabin';
     const key=style+(far?' low':' high');
     if(!styles.has(key)) {
-      const model=vehicleTemplate(style,resort,far), meshes=[];
+      const model=vehicleTemplate(style,resort,far,style==='chair'||style==='bubble'?seats:0), meshes=[];
       for(const part of model.children) {
         const mesh=new THREE.InstancedMesh(part.geometry,part.material,count);
         mesh.name=`${key} ${part.name}`; mesh.count=0; mesh.boundingSphere=bounds;
@@ -1133,21 +1312,21 @@ export function createLift({points,resort='wanlong',type,kind,id='',name='',bubb
   let phaseOffset=0;
   const seat=new THREE.Object3D(),worldSeat=new THREE.Matrix4(),riders=new Map();
   function fillSeats(car,index,trip,probability,occupied){
+    const cabin=!car.chairSeat;
     if(car.trip!==trip){
-      car.trip=trip;car.seatChance=probability;car.passengers=passengerManifest(random,4);
+      car.trip=trip;car.seatChance=probability;car.passengers=passengerManifest(random,cabin?cabinSeats:seats);
     }
     for(let j=0;j<car.passengers.length;j++){
       const p=car.passengers[j];
-      if(p.ticket>=car.seatChance||(occupied&&car.chairSeat&&j===1))continue;
-      const cabin=!car.chairSeat;
+      if(p.ticket>=car.seatChance||(occupied&&!cabin&&j===seats/2-1))continue;
       if(cabin)seat.position.set(j%2?.48:-.48,-3.115,j<2?-.63:.63);
-      else seat.position.set((j-1.5)*.68,-2.90,-.07);
+      else seat.position.set((j-(seats-1)/2)*chairPitch(seats),-2.90,-.07);
       seat.rotation.y=cabin&&j>=2?Math.PI:.035*Math.sin(index+j);
       seat.scale.setScalar(p.scale);seat.updateMatrix();worldSeat.multiplyMatrices(carrier.matrix,seat.matrix);
       const template=passengerModel(p.coat,car.chairSeat);
       let mesh=riders.get(template);
       if(!mesh){
-        mesh=new THREE.InstancedMesh(template.geometry,template.material,count*4);
+        mesh=new THREE.InstancedMesh(template.geometry,template.material,count*maxSeats);
         mesh.name='Seated lift guests';mesh.count=0;mesh.boundingSphere=bounds;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);riders.set(template,mesh);group.add(mesh);
       }

@@ -5,8 +5,9 @@ import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
 import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
 import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {clamp} from './mountain.js';
-import {mapPistes,mapResortPeaks,mapTapHandler,nearestMapPiste,sampleMapPath} from './piste-map-data.js';
+import {mapEventScope,mapPistes,mapResortPeaks,mapTapHandler,nearestMapPiste,sampleMapPath} from './piste-map-data.js';
 import {addSnowToys,buildSnowIsland} from './mountain-map-snow.js';
+import {pointerPoint} from './pointer-space.js';
 
 export const mapTrailColors={easy:'#489e61',intermediate:'#478bc9',advanced:'#cb6959',expert:'#9065a3'};
 const visitedColor='#007c79';
@@ -49,7 +50,7 @@ export function createMountainMap(canvas,data,progress,options){
   // Rainbow Dragon's runout, aligning the camera with its top-to-base bearing.
   const minYaw=1.07,maxYaw=3.97,minPitch=.42,maxPitch=1.26;
   const pistes=mapPistes(data),raycaster=new T.Raycaster(),ndc=new T.Vector2(),point=new T.Vector3();
-  const controls=new AbortController(),listen={signal:controls.signal};
+  const controls=mapEventScope(canvas),{listen}=controls;
   const pointers=new Map();
   let width=0,height=0,dpr=0,raf=0,zoom=1,yaw=initialYaw,pitch=initialPitch;
   let island,pisteModels=[],landmarks=[],projected=null,selection,position,hovered,overlay,hoverLine,selectedCore;
@@ -224,20 +225,20 @@ export function createMountainMap(canvas,data,progress,options){
     yaw=nextYaw;pitch=nextPitch;projected=null;draw();
   }
   function find(e){
-    const r=canvas.getBoundingClientRect();
-    return hitTest(e.clientX-r.left,e.clientY-r.top,e.pointerType);
+    return hitTest(...pointerPoint(e,canvas),e.pointerType);
   }
 
-  canvas.addEventListener('pointerdown',e=>{
+  listen('pointerdown',e=>{
     if(e.button!==0)return;
     if(!pointers.size)gestureMoved=false;else{gestureMoved=true;taps.reset();}
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY});
+    const [x,y]=pointerPoint(e);
+    pointers.set(e.pointerId,{x,y,startX:x,startY:y});
     canvas.setPointerCapture(e.pointerId);
-  },listen);
-  canvas.addEventListener('pointermove',e=>{
+  });
+  listen('pointermove',e=>{
     if(!pointers.size){if(e.pointerType!=='touch')setHover(find(e));return;}
     const p=pointers.get(e.pointerId);if(!p)return;
-    const x=e.clientX,y=e.clientY;
+    const [x,y]=pointerPoint(e);
     if(!gestureMoved&&Math.hypot(x-p.startX,y-p.startY)<5)return;
     gestureMoved=true;canvas.classList.add('map-dragging');setHover(null);
     if(pointers.size===2){
@@ -245,29 +246,29 @@ export function createMountainMap(canvas,data,progress,options){
       changeZoom(Math.hypot(x-other.x,y-other.y)/Math.max(1,Math.hypot(p.x-other.x,p.y-other.y)));
     }else if(pointers.size===1)orbit(x-p.x,y-p.y);
     p.x=x;p.y=y;
-  },listen);
+  });
   const release=e=>{
     if(!pointers.delete(e.pointerId))return;
     if(!pointers.size)canvas.classList.remove('map-dragging');
   };
-  canvas.addEventListener('pointerup',e=>{
+  listen('pointerup',e=>{
     const tap=pointers.has(e.pointerId)&&!gestureMoved;
     release(e);if(tap)taps.tap(find(e),e);
-  },listen);
-  canvas.addEventListener('pointercancel',e=>{taps.reset();release(e);},listen);
-  canvas.addEventListener('lostpointercapture',release,listen);
-  canvas.addEventListener('pointerleave',()=>setHover(null),listen);
-  canvas.addEventListener('wheel',e=>{e.preventDefault();changeZoom(Math.exp(clamp(-e.deltaY*.0018,-.5,.5)));},{...listen,passive:false});
-  canvas.addEventListener('keydown',e=>{
+  });
+  listen('pointercancel',e=>{taps.reset();release(e);});
+  listen('lostpointercapture',release);
+  listen('pointerleave',()=>setHover(null));
+  listen('wheel',e=>{e.preventDefault();changeZoom(Math.exp(clamp(-e.deltaY*.0018,-.5,.5)));},{passive:false});
+  listen('keydown',e=>{
     const turns={ArrowLeft:[-28,0],ArrowRight:[28,0],ArrowUp:[0,25],ArrowDown:[0,-25]};
     if(turns[e.key]){e.preventDefault();setHover(null);orbit(...turns[e.key]);}
     else if(e.key==='+'||e.key==='='||e.key==='-'){e.preventDefault();changeZoom(e.key==='-'?.8:1.25);}
     else if(e.key==='Home'){e.preventDefault();reset();}
-  },listen);
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();if(!closed)onFallback?.();},listen);
+  });
+  listen('webglcontextlost',e=>{e.preventDefault();if(!closed)onFallback?.();});
   function destroy(){
     if(closed)return;
-    closed=true;controls.abort();observer?.disconnect();cancelAnimationFrame(raf);pointers.clear();
+    closed=true;controls.clear();observer?.disconnect();cancelAnimationFrame(raf);pointers.clear();
     if(island)dispose(island.group);
     renderer.dispose();renderer.forceContextLoss();
   }

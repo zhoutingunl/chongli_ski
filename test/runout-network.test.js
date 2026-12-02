@@ -4,6 +4,7 @@ import {readFileSync} from 'node:fs';
 import {prepareMountain} from '../src/mountain.js';
 import {createSkiNavigation} from '../src/navigation.js';
 import {arrivalLift,nearbyLiftStation} from '../src/lift-access.js';
+import {baseDirections} from '../src/base-guide.js';
 import {Descent} from '../src/simulation.js';
 
 const data=prepareMountain(JSON.parse(readFileSync(new URL('../public/assets/geo/mountain.json',import.meta.url))));
@@ -95,6 +96,34 @@ for(const name of ['雪上技巧','空中技巧']){
     assert.ok(sim.travel-travel>1500);assert.equal(sim.continuedFrom.name,name);
   });
 }
+
+test('山脚方向键与雪面落点共用真实出口；起滑后仍有后续路标',()=>{
+  const sim=arrive(routeNamed('太浩岩壁')),site=nav.nearbyChoices(sim);
+  assert.equal(site.type,'base');
+  assert.equal(nav.nearbyChoices(sim),site);
+  assert.deepEqual(site.options.map(o=>o.name),['一索下站','风铃草']);
+  const pad=baseDirections(site.options,sim.travelHeading);
+  assert.deepEqual(new Set(Object.values(pad)),new Set(site.options));
+  for(const option of site.options){
+    assert.equal(baseDirections(site.options,option.heading).up,option);
+    assert.equal(baseDirections(site.options,option.heading+Math.PI).down,option);
+    assert.ok(option.marks.length>=1);
+    if(option.plan.approach.endDistance>25)assert.ok(option.marks.length>=2);
+    let prev=0;
+    for(const mark of option.marks){
+      assert.ok(Number.isFinite(mark.heading)&&Number.isFinite(mark.turn));
+      assert.ok(mark.distance>=4);
+      const at=option.plan.closest(...mark.position);
+      assert.ok(at.distance<.7 && at.along>prev);
+      prev=at.along;
+    }
+  }
+  const plan=site.options[1].plan;
+  assert.ok(sim.continueAtBase(plan));
+  const moving=nav.nearbyChoices(sim);
+  assert.deepEqual(moving.options.map(o=>o.plan),[plan]);
+  assert.equal(nav.nearbyChoices(sim),moving);
+});
 
 test('太浩岩壁与向日葵雪面可选一索或风铃草；选择哪个都从双脚处起滑',()=>{
   for(const name of ['水杨梅','向日葵','太浩岩壁']){

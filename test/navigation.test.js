@@ -240,3 +240,71 @@ test('每条索道的上站都有当地雪面落客点，按每一个地面道�
   const names=navigation.upperStation(third).guide.options.map(o=>o.name);
   assert.ok(names.includes('小龙道')&&names.includes('威龙道'));
 });
+
+const turnError=(a,b)=>Math.abs(Math.atan2(Math.sin(a-b),Math.cos(a-b)));
+function assertSummitFacing(place){
+  const {heading,position:[x,z],camera}=place;
+  const look=Math.atan2(camera.target[0]-camera.position[0],camera.position[1]-camera.target[1]);
+  assert.ok(turnError(look,heading)<1e-9,'camera and skis must face the same piste');
+  assert.ok(turnError(place.route.frame(0).angle,heading)<1e-6,'look along the actual snow line');
+  assert.equal(mountain.obstacles.contact(...camera.position),null,'camera must not start inside a building');
+  const point=place.route.at(12);
+  assert.ok(mountain.height(x,z)>mountain.height(point.x,point.z),'immediate exit must run downhill');
+}
+
+test('summit entries sample their local ski mouths anew, not itineraries sharing one entrance',()=>{
+  for(const [side,expected] of [
+    ['wanlong',['金龙道','长龙道','银龙道','海龙道']],
+    ['genting',['芍药花','曼陀罗','花锚']],
+  ]){
+    const base=mountain.summitPlaces[side],seen=[];
+    for(let i=0;i<expected.length;i++){
+      const place=navigation.summitSpawn(side,undefined,()=>(i+.5)/expected.length);
+      assert.equal(place.position,base.position);
+      assertSummitFacing(place);
+      assert.equal(navigation.departure(side,...place.position,place.heading).approach.target,place.route.approach.target);
+      seen.push(place.route.approach.target);
+    }
+    assert.deepEqual(new Set(seen),new Set(expected));
+    assert.equal(navigation.summitSpawn(side,undefined,()=>.01).route.approach.target,seen[0]);
+    assert.equal(navigation.summitSpawn(side,undefined,()=>.99).route.approach.target,seen.at(-1));
+  }
+  // The exact map heading can still select a specific itinerary on the
+  // shared Long Dragon mouth, independent of the initial pose.
+  const spawn=navigation.summitSpawn('wanlong',undefined,()=>.99),preferred='wanlong-to-genting';
+  assert.equal(spawn.route.id,'wanlong-sea');
+  assert.equal(navigation.departure('wanlong',...spawn.position,navigation.summitHeading('wanlong',preferred),preferred).id,preferred);
+});
+
+test('summit lift arrivals use their own nearby pistes and keep painted choices selectable',()=>{
+  const counts={'w259556839':4,'w469393391':3,'w469393393':3,'w483990521':3,'w639931083':3,'w1368988315':3,'w1564657050':4};
+  for(const lift of mountain.lifts){
+    const base=navigation.upperStation(lift),count=counts[lift.id];
+    if(!count){
+      assert.equal(navigation.summitSpawn(lift.resort,lift,()=>assert.fail('non-summit lift rolls RNG')),base);
+      continue;
+    }
+    const bearings=new Set();
+    for(let i=0;i<count;i++){
+      const place=navigation.summitSpawn(lift.resort,lift,()=>(i+.5)/count);
+      assert.equal(place.position,base.position);
+      assert.equal(place.guide.options,base.guide.options);
+      assert.equal(place.route,place.guide.spawnOutlet.plan);
+      assertSummitFacing(place);
+      const neutral=navigation.departure(lift.resort,...place.position,place.heading,null,place.guide);
+      assert.equal(neutral.approach.target,place.route.approach.target);
+      bearings.add(place.heading);
+      for(const opt of base.guide.options){
+        const explicit=navigation.departure(lift.resort,...place.position,place.heading,opt.choiceId,place.guide);
+        assert.equal(explicit.approach.target,opt.plan.approach.target);
+        if(turnError(opt.selectionHeading,place.heading)>1e-5){
+          const turned=navigation.departure(lift.resort,...place.position,opt.selectionHeading,null,place.guide);
+          assert.equal(turned.approach.target,opt.plan.approach.target);
+        }
+      }
+    }
+    assert.equal(bearings.size,count,lift.name+' distinct snow directions');
+    assert.equal(navigation.upperStation(lift),base);
+    assert.equal(base.guide.spawnOutlet,undefined,'cached lift geometry must not store this visit’s choice');
+  }
+});

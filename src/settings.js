@@ -55,7 +55,7 @@ export function controlsPanel(){
   const controls=[
     [t('原地起滑','Push off'),t('朝想去的方向按方向键或点左下箭头，从脚下起滑。','Press a direction or tap the direction pad to push off from where you stand.'),'↑ ← ↓ →'],
     [t('雪道指向','Trail directions'),t('转动视野看雪面上的道名和箭头，向道口滑去即可换道。上坡时按住加速蹬行。也可在地图中选择起点。','Look around for names and arrows on the snow. Ski into an entrance to change trails. Hold accelerate to push uphill or use the map to visit a trailhead.'),''],
-    [t('山脚停留','At the base'),t('滑到山脚后，左右拖动可原地转身，上下拖动可抬头或低头。也可看大厅与酒店、乘缆车、重滑或查看成绩。','At the base, drag sideways to turn in place and vertically to look up or down. View the hall and hotel, ride the lift, repeat the run or open your stats.'),''],
+    [t('山脚停留','At the base'),t('本趟成绩自动显示在左上角。左右拖动可原地转身，上下拖动可抬头或低头。用左下方向键沿雪面标线继续滑，或点方向键上方的缆车按钮。右侧箭头可展开拍照与录像。','Run stats appear at the upper left. Drag sideways to turn in place or vertically to look up and down. Use the direction pad to follow the snow markings, or take the lift above it. The arrow on the right opens photo and video tools.'),''],
     [t('环顾四周','Look around'),t('右手拖动环顾时，左手仍可转弯。同侧双指或鼠标也可环顾。松手保留视线，点指南针回正。','Drag on the right to look while steering on the left. Two fingers on one side or a mouse drag also work. Tap the compass to face forward.'),'J / L · U / O · R'],
     [t('倾斜手机','Tilt phone'),t('在设置里打开倾斜转弯。出发或继续滑行时的握姿为正中。','Enable tilt steering in Settings. Your grip at departure or resume sets the centre.'),''],
     [t('按住拖动','Drag sideways'),t('在左侧雪面左右拖动转弯，越过刻度以板刃切雪。','Drag the left side to steer. Cross the mark to set the edge.'),'A / D · ← →'],

@@ -1,4 +1,5 @@
-"""Real entry actions and projected camera motion. Run with npm run test:browser."""
+"""Browser regression tests. Run with npm run test:browser."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 from edge_probe import check_rendered_edges
 from runouts import check_runouts
+from summits import check_summits
 
 ROOT = Path(__file__).resolve().parents[2]
 VIEWS = ('front', 'follow', 'low', 'left', 'right', 'top', 'far', 'first', 'tips')
@@ -138,13 +140,57 @@ def check_cameras(browser, base):
     print('PASS · nine cameras on Jade Dragon at 60 and 120 Hz, portrait and landscape', flush=True)
 
 
+def check_render_stability(browser, base):
+    page = browser.new_page()
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    page.on('console', lambda m: errors.append(m.text)
+            if m.type == 'error' and ('shader' in m.text.lower() or 'webgl' in m.text.lower()) else None)
+    try:
+        page.goto(base)
+        measured = page.evaluate("""async () => {
+            const {measureRenderStability}=await import('/scripts/browser-tests/render-stability.js');
+            return measureRenderStability();
+        }""")
+        assert not errors, errors
+        poles = measured['poles']
+        assert poles['close'][0] == poles['close'][1] and poles['close'][0][0] > 1, poles
+        for label in ('pin', 'mast', 'offscreen'):
+            before, after = poles[label]
+            assert before[0] == 0 and after[0] >= 1 and after[1] <= 3, (label, poles)
+        assert poles['distanceCap'][1] == [0, 1], poles
+        hotel = measured['hotel']
+        # One filtered facade at every distance. Limits keep the no-MSAA
+        # motion below the old detailed facade without hiding its contrast.
+        limits = {'windows': (3.1, 70), 'railings': (2.9, 55), 'lobby': (1.15, 16),
+                  'oblique': (3.3, 75), 'far': (5.8, 105)}
+        triangles = {sample['triangles'] for sample in hotel.values()}
+        assert len(triangles) == 1 and max(triangles) < 8000, hotel
+        for name, (error, flash) in limits.items():
+            sample = hotel[name]
+            assert sample['aliasError'] < error and sample['flash'] < flash, (name, hotel)
+            assert sample['contrast'] > 45, (name, sample)
+        print('PASS · no-MSAA pole coverage and Genting facade stability', measured, flush=True)
+    finally:
+        page.close()
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--render-stability', action='store_true', help='only test no-MSAA render stability')
+    mode.add_argument('--runouts', action='store_true', help='only test base HUD and runout transfers')
+    mode.add_argument('--summits', action='store_true', help='only test summit spawn facing and departures')
+    args = parser.parse_args()
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
     base = f'http://127.0.0.1:{port}'
-    proc = subprocess.Popen(['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',str(port),'--strictPort'], cwd=ROOT,
-                            stdout=subprocess.DEVNULL)
+    # Disable hot reloads so artifact writes and parallel work cannot reset a run.
+    vite = ("import {createServer} from 'vite'; await (await createServer({server:{"
+            f"host:'127.0.0.1',port:{port},strictPort:true,hmr:false,watch:null"
+            "}})).listen()")
+    proc = subprocess.Popen(['node', '--input-type=module', '-e', vite], cwd=ROOT, stdout=subprocess.DEVNULL)
     try:
         for _ in range(100):
             try:
@@ -157,10 +203,19 @@ def main():
             browser = pw.chromium.launch(channel=os.environ.get('CHROME_CHANNEL') or None,
                                          args=['--mute-audio','--ignore-gpu-blocklist','--enable-unsafe-swiftshader'])
             try:
-                check_lobby(browser, base)
-                check_runouts(browser, base)
-                check_cameras(browser, base)
-                check_rendered_edges(browser, base)
+                if args.runouts:
+                    check_runouts(browser, base)
+                elif args.render_stability:
+                    check_render_stability(browser, base)
+                elif args.summits:
+                    check_summits(browser, base)
+                else:
+                    check_lobby(browser, base)
+                    check_runouts(browser, base)
+                    check_summits(browser, base)
+                    check_cameras(browser, base)
+                    check_rendered_edges(browser, base)
+                    check_render_stability(browser, base)
             finally:
                 browser.close()
     finally:

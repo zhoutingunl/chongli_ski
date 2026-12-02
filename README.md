@@ -117,11 +117,11 @@ npm run test:browser
 
 ## 小红书小工具
 
-每次改版同步更新 `package.json` 与锁文件中的版本号，生成一份带版本号的小红书正式 ZIP。离线包与网页版共用雪道、滑行物理和人物模型。打包需要 Python 3、Pillow、NumPy，以及命令行工具 `zip` 和 `unzip`。将官方打包技能解压到仓库上一级的 `.codex/` 目录，使校验脚本位于 `../.codex/minitool-zip-builder/scripts/audit_artifact.py`。[下载官方打包技能 1.11.1](https://fe-static.xhscdn.com/minitool/20261117152455/minitool-zip-builder-1.11.1.skill)
+小工具默认用横版布局。若小红书仍以竖屏打开容器，游戏内容会在容器内顺时针旋转 90°，可以把手机横过来游玩；小红书原生按钮和系统界面不会随游戏内容旋转。单文件网页版继续按浏览器窗口适配横屏与竖屏。
 
-```sh
-npm run release:xhs
-```
+正式打包时运行 `npm run release`。它将补丁版本号加一，同步更新 `package.json` 与锁文件，再用同一版本生成单文件 HTML 和小红书 ZIP，输出到 `releases/<版本>-<时间戳>/`。如果构建失败，版本号会还原。命令只在本地打包，不会打 Git 标签或上传文件。`npm run release:xhs` 仍可用当前版本单独构建 ZIP，不递增版本。
+
+默认重新处理小红书素材。如果素材未变动，可以用 `npm run release -- --reuse-xhs-assets <旧版ZIP路径>` 复用已校验的离线素材，游戏代码仍会重新构建。离线包与网页版共用雪道、滑行物理和人物模型。打包需要 Python 3、Pillow、NumPy，以及命令行工具 `zip` 和 `unzip`。将官方打包技能解压到仓库上一级的 `.codex/` 目录，使校验脚本位于 `../.codex/minitool-zip-builder/scripts/audit_artifact.py`。[下载官方打包技能 1.11.1](https://fe-static.xhscdn.com/minitool/20261117152455/minitool-zip-builder-1.11.1.skill)
 
 脚本先校验离线目录，再校验最终 ZIP 并检查解压完整性。小工具 ZIP 硬上限为 10 MiB，校验器建议低于 2 MiB。伙伴的网页版 GLB 不进小工具 ZIP。构建时另产出每只伙伴独立的压缩骨骼脚本和本地 WebP，进入雪道时仅加载当前选择，不需要 CDN、WASM 或网络请求。小工具会在设备支持录制时提供录像入口。保存到小工具的录像可在「分享雪场」的「滑行录像」中回看或分享。[方形图标](docs/media/icon.jpg) · [竖版封面](docs/media/cover.jpg) · [儿童双板换刃游戏录像](docs/media/junior-ski.mp4)
 
@@ -141,7 +141,9 @@ npm run release:xhs
 
 山顶木屋、金花阁、两侧大厅与相连酒店、吊厢和吊椅按实拍特征重建。云顶 1 索南侧到花锚的约 77 米山顶连接段按冬季影像中的开放雪面拟合。角色采用本地三维模型，动作依据滑行实拍调校，双板内外腿的屈伸也参考了[高山滑雪实地运动学研究](https://doi.org/10.3389/fspor.2020.00056)。开场全景、写实树木图集、梵高星空环幕和两张油画雪面使用 ImageGen 生成。六种画境的远树图集可通过 `python3 scripts/bake-art-trees.py` 从三维树形重建。几何与摄影数据可用 `scripts/` 下的脚本重建。[万龙度假区](https://www.wlski.com/) · [云顶金花阁](https://www.secretgardenresorts.com/dinning/?lang=zh-cn) · [完整地理数据署名](public/assets/geo/mountain.json) · [美术来源与生成提示](public/assets/art/credits.txt)
 
-云顶世界酒店与相邻的云顶丽苑是独立于云顶大酒店的建筑群。丽苑八栋楼按公开的六层资料和 OSM 轮廓重建。云顶世界酒店、万龙双龙酒店、盛龙公寓、万龙阅读空间、雪板寄存处及部分无名建筑以地图轮廓为准，未有楼层和立面测绘的细节为估绘。大地图标出已匹配名称的建筑，万龙抵达道路增补了三栋原范围外的 OSM 建筑。地形和滑行路线不随建筑替换而变更。[云顶丽苑项目资料](https://news.dichan.sina.com.cn/news/4a3ce935-4a1f-4288-b299-83c1b76b8a11) · [云顶世界酒店资料](https://s.visitbeijing.com.cn/index.php/hotel/101011126) · [万龙度假区介绍](https://www.visitbeijing.com.cn/article/47QqMGAMxI7)
+云顶滑雪大厅以酒店的 OSM 长边对齐面向雪道的立面，后翼按同一建筑轮廓生成，楼高、窗距与室内仍是游戏估绘。有站号的索道在上下站显示对应编号，牌面为游戏指引，不是实物复刻。云顶 22 索采用六人防风吊椅，索道路线和物理不因此更改。[云顶雪场索道资料](https://www.secretgardenresorts.com/cp/?lang=zh-cn) · [雪场规划方](https://www.ecosign.com/projects/genting-secret-garden) · [22 索设备记录](https://www.lift-world.info/en/lifts/18822/datas.htm)
+
+云顶世界酒店与相邻的云顶丽苑是独立于云顶大酒店的建筑群。丽苑八栋楼按公开的六层资料和 OSM 轮廓重建。云顶世界酒店、万龙双龙酒店、盛龙公寓、万龙阅读空间、雪板寄存处及部分无名建筑以地图轮廓为准，未有楼层和立面测绘的细节为估绘。平面雪道图标出已匹配名称的建筑，万龙抵达道路增补了三栋原范围外的 OSM 建筑。地形和滑行路线不随建筑替换而变更。[云顶丽苑项目资料](https://news.dichan.sina.com.cn/news/4a3ce935-4a1f-4288-b299-83c1b76b8a11) · [云顶世界酒店资料](https://s.visitbeijing.com.cn/index.php/hotel/101011126) · [万龙度假区介绍](https://www.visitbeijing.com.cn/article/47QqMGAMxI7)
 
 ## 第三方参考与许可
 

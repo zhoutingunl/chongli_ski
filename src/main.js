@@ -1,6 +1,7 @@
 import {colourKeys, riderRoles, outfitFor, fittingColour} from './wardrobe.js';
 import {avatarGear,companionFor,companionIds} from './pet-config.js';
 import {portraitControls} from './portrait-controls.js';
+import {pointerPoint,sidewaysTool} from './pointer-space.js';
 import './style.css';
 import './lobby.css';
 import './trail-map.css';
@@ -16,6 +17,7 @@ import {ActivityMeter,activityTotals,mergeSkiProgress} from './ski-engagement.js
 import {createRankings,rankSubmissionKey} from './activity-rankings.js';
 import {capturePhoto,createPhotoEditor} from './field-photo.js';
 import {descentTotals} from './piste-splits.js';
+import {baseDirections} from './base-guide.js';
 import {createPisteProgress,readPisteMarks} from './piste-progress.js';
 import {MountainSound} from './sound.js';
 import {MountainMusic,tracks,musicFor} from './music.js';
@@ -255,21 +257,19 @@ function setupText(){
   $('[data-hold="jump"]').setAttribute('aria-label',t('按住蓄力，松开起跳','Hold to charge, release to jump'));
   $('#station-card [data-act="map"]').textContent=t('地图选道','Trail map');
   $('#direction-pad').setAttribute('aria-label',t('滑行方向','Riding directions'));
-  const directions={up:t('向前起滑或加速','Push off forward or tuck'),left:t('向左起滑或转弯','Push off or turn left'),right:t('向右起滑或转弯','Push off or turn right'),down:t('向后起滑或刹车','Push off behind or brake')};
-  for(const key of $$('.dir-key')){key.ariaLabel=directions[key.dataset.drive];key.title=key.ariaLabel;}
+  paintDirectionPad();
   $('#look-reset-text').textContent=t('回正视线','Face forward');showCameraMode();
   $('#station-card [data-act="launch-trail"]').textContent=t('从这里出发','Start here');
-  $('#base-actions').setAttribute('aria-label',t('山脚停留','Base area'));
-  $('#base-hint').textContent=t('拖动转身环顾','Drag to turn and look around');
-  $('#base-result').textContent=t('本趟成绩','Run stats');
-  $('#base-continue-text').textContent=t('沿雪面继续滑','Continue on the snow');
+  $('#base-actions').setAttribute('aria-label',t('累计滑行统计','Lifetime ski stats'));
+  $('#base-summary-title').textContent=t('本趟成绩','Run stats');
+  $('#base-distance-label').textContent=t('滑程','Distance');
+  $('#base-time-label').textContent=t('用时','Time');
+  $('#base-peak-label').textContent=t('最高时速','Top speed');
   $('#career-distance-label').textContent=t('累计滑行里程','Lifetime distance');
   $('#career-visits-label').textContent=t('雪道滑行次数','Piste visits');
   $('#tray-photo-label').textContent=t('拍照','Photo');
   $('#base-explored-label').textContent=t('双雪场已探索','Pistes explored');
-  $('#base-hall-text').textContent=t('看大厅与酒店','Look at the hall & hotel');
-  $('#base-restart-text').textContent=t('重滑本线','Ski this run again');
-  $('#base-lift-text').textContent=t('乘缆车上山','Ride lift up');
+  if(screen==='base')paintBaseSummary(world.sim);
   $('#recover-piste').textContent=t('返回最近雪道','Return to nearest piste');
   $('#steering>span').textContent=t('左侧转弯 · 右侧环顾','Steer left · look right');
   $('#steering').setAttribute('aria-label',t('左右拖动转弯','Drag to steer'));
@@ -317,15 +317,16 @@ function hudVisible(show){
   $('[data-hold="jump"]').hidden=snowRun;
   $('[data-hold="boost"]').textContent=snowRun?t('加速跑','Sprint'):label('加速');
   document.documentElement.classList.toggle('hud-minimal',!prefs.controls||screen!=='run');
-  $('#direction-pad').hidden=!watching()&&(screen!=='run'||!prefs.controls);
+  const atFoot=screen==='base',onLift=screen==='lift';
+  $('#direction-pad').hidden=!atFoot&&!watching()&&(screen!=='run'||!prefs.controls);
   $('#look-reset').hidden=!world?.looking||!!page;
   if(screen!=='home')showCameraMode();
-  $('#hud').classList.toggle('watching',watching()||screen==='base');$('#lift-strip').hidden=screen!=='lift';$('#station-card').hidden=!watching();
-  const atFoot=screen==='base',onLift=screen==='lift';
+  $('#hud').classList.toggle('watching',watching()||atFoot);$('#lift-strip').hidden=!onLift;$('#station-card').hidden=!watching();
   $('#hud').classList.toggle('on-lift',onLift);
-  $('#base-actions').hidden=!atFoot&&!onLift;
-  $('.base-controls').hidden=!atFoot;
-  if(atFoot||onLift){
+  $('#hud').classList.toggle('at-base',atFoot);
+  $('#base-actions').hidden=!onLift;
+  $('#base-lift').hidden=$('#base-summary').hidden=!atFoot;
+  if(onLift){
     const career=activityTotals(activity,pisteProgress.publicPistes);
     const {ridden,total}=pisteProgress.totals();
     $('#career-distance').textContent=km(career.metres);
@@ -335,26 +336,8 @@ function hudVisible(show){
   }
   if(screen!=='lift')$('#lift-summary').hidden=true;
   $('#hud').classList.toggle('has-lift-summary',screen==='lift'&&!$('#lift-summary').hidden);
-  if(screen==='base'){
-    const sim=world.sim,hall=data.landmarks.find(l=>l.id===sim.route.destination+'-hall');
-    baseExitLine=sim.navigation?.valleyLine(sim)??null;
-    basePisteLine=baseExitLine?.finishKind==='lift-link'?sim.navigation.valleyLine(sim,true):null;
-    const alternate=$('#base-actions [data-act="continue-piste"]');
-    alternate.hidden=!basePisteLine;
-    if(basePisteLine){
-      const {target,targetEn}=basePisteLine.approach;
-      alternate.textContent=t('滑往'+target,'Ski to '+targetEn);
-    }
-    baseExitDirection=null;
-    paintBaseExit();
-    const atHall=hall&&Math.hypot(hall.x-sim.x,hall.z-sim.z)<320;
-    $('#base-actions [data-act="look-hall"]').hidden=!atHall;
-    const lift=world.nearbyStation;
-    $('#base-lift-text').textContent=sim.route.finishKind==='lift-link'?t('乘一索直达山顶','Ride Gondola 1 to summit'):
-      sim.route.finishKind==='training-runout'?t('前往最近索道','Go to nearest lift'):
-      lift?t('乘'+lift.name+'上山','Ride '+label(lift.name,'en')):t('乘缆车上山','Ride lift up');
-  }
-  paintCameraTray();$('#near-lift').hidden=true;
+  if(atFoot)paintBaseSummary(world.sim);
+  paintDirectionPad();paintCameraTray();$('#near-lift').hidden=true;
   if(watching()){
     const side=world.station.side,lodge=label(side==='wanlong'?'山顶木屋':'金花阁');
     const look=$('#look-choices');look.hidden=screen!=='summit';
@@ -464,13 +447,22 @@ function pushOff(direction,preferred=screen==='summit'?summitChoice||undefined:u
   recorded=false;screen='run';tray=false;routeId=route.id;
   tilt.calibrate();hudVisible(true);paintHUD();refreshMusic();return true;
 }
-function continueDescent(line=baseExitLine){
-  if(screen!=='base'||page||!world||world.beforeDeparture(()=>continueDescent(line))||!world.continueAtBase(line))return false;
+function continueDescent(line,heading,backward){
+  if(screen!=='base'||page||!world||world.beforeDeparture(()=>continueDescent(line,heading,backward))||!world.continueAtBase(line,heading))return false;
   screen='run';tray=recorded=false;routeId=world.sim.route.id;
-  clearInputs();tilt.calibrate();hudVisible(true);paintHUD();refreshMusic();return true;
+  // Calibration updates the input state before this press has been registered.
+  clearInputs();tilt.calibrate();backDepart=backward;
+  hudVisible(true);paintHUD();refreshMusic();return true;
 }
 function beginDirection(direction){
-  if(screen==='base'&&(direction==='up'||direction===baseExitDirection))return continueDescent();
+  if(screen==='base'){
+    const option=basePadChoices()[direction];
+    if(option||direction==='up'||direction==='down'){
+      const backwards=direction==='down';
+      return continueDescent(option?.plan??null,world.facing+(backwards?Math.PI:0),backwards);
+    }
+    return true; // No exit in that direction: hold left/right to look around.
+  }
   const departing=watching();
   if(departing){
     const started=screen==='trailhead'?pushOff('up',world.sim.route.id,world.sim.heading):pushOff(direction);
@@ -565,7 +557,7 @@ function paintSplit(splits){
   const split=splits?.completed.at(-1),panel=$('#piste-split'),now=performance.now();
   const fresh=split!==shownSplit;
   if(fresh){shownSplit=split;splitExpires=now+4000;}
-  panel.hidden=!split||(screen!=='run'&&screen!=='base')||now>=splitExpires;
+  panel.hidden=!split||screen!=='run'||now>=splitExpires;
   if(panel.hidden)return;
   panel.classList.toggle('fading',now>=splitExpires-550);
   if(!fresh&&prefs.language===splitLanguage)return;
@@ -585,20 +577,34 @@ function showLiftSummary(sim){
   $('#lift-average').textContent=totals.average.toFixed(1)+' km/h';
   $('#lift-peak').textContent=totals.peak.toFixed(1)+' km/h';
 }
-let baseExitLine=null,basePisteLine=null,baseExitDirection=null;
-function paintBaseExit(){
-  const control=$('#base-continue-text'),icon=control.previousElementSibling;
-  if(!baseExitLine){
-    baseExitDirection='up';icon.textContent='↑';
-    control.textContent=t('沿雪面继续滑','Continue on the snow');return;
+function paintBaseSummary(sim){
+  const totals=descentTotals(sim),lift=world.nearbyStation;
+  $('#base-distance').textContent=skiDistance(totals.distance);
+  $('#base-time').textContent=formatTime(totals.seconds);
+  $('#base-peak').textContent=totals.peak.toFixed(1)+' km/h';
+  $('#base-lift-text').textContent=sim.route.finishKind==='lift-link'?t('乘一索上山','Ride Gondola 1 up'):
+    sim.route.finishKind==='training-runout'?t('前往最近索道','Go to nearest lift'):
+    lift?t('乘'+lift.name+'上山','Ride '+label(lift.name,'en')+' up'):t('乘缆车上山','Ride lift up');
+}
+function basePadChoices(){
+  const sim=world.sim;
+  return baseDirections(sim.navigation?.nearbyChoices(sim)?.options||[],world.facing);
+}
+function paintDirectionPad(){
+  const atBase=screen==='base',choices=atBase?basePadChoices():{};
+  const directions=atBase?{
+    up:t('向前起滑','Push off forward'),left:t('向左环顾','Look left'),
+    right:t('向右环顾','Look right'),down:t('转身起滑','Push off behind')
+  }:{
+    up:t('向前起滑或加速','Push off forward or tuck'),left:t('向左起滑或转弯','Push off or turn left'),
+    right:t('向右起滑或转弯','Push off or turn right'),down:t('向后起滑或刹车','Push off behind or brake')
+  };
+  for(const key of $$('.dir-key')){
+    const direction=key.dataset.drive,option=choices[direction];
+    const text=option?t('滑往'+option.name,'Ski to '+option.en):directions[direction];
+    if(key.title!==text){key.title=text;key.setAttribute('aria-label',text);}
+    key.classList.toggle('has-exit',!!option);
   }
-  const delta=baseExitLine.frame(0).angle-world.facing,angle=Math.atan2(Math.sin(delta),Math.cos(delta));
-  const dir=Math.abs(angle)>2.56?'down':Math.abs(angle)<.48?'up':angle<0?'left':'right';
-  const turns={left:['左转滑往','Turn left to ','↰'],right:['右转滑往','Turn right to ','↱'],
-    up:['滑往','Ski to ','↑'],down:['转身滑往','Turn back to ','↶']};
-  baseExitDirection=dir;
-  const {target,targetEn}=baseExitLine.approach;
-  control.textContent=t(turns[dir][0]+target,turns[dir][1]+targetEn);icon.textContent=turns[dir][2];
 }
 function paintHUD(){
   if(!world?.sim.route)return;
@@ -607,7 +613,7 @@ function paintHUD(){
   $('#speed').textContent=Math.round(speed*3.6);$('#speed-bar').style.width=clamp(speed/28*100,0,100)+'%';
   $('#drop').textContent=station?0:Math.max(0,Math.round(s.startY-(lift?s.ground:s.y)));
   $('#run-distance').textContent=skiDistance(s.travel);
-  if(screen==='base')paintBaseExit();
+  if(screen==='base')paintDirectionPad();
   paintSplit(s.splits);
   const bare=s.trail?.name?.replace(/[（(].*$/,'');let grade=label(difficultyName[s.trail?.difficulty]||'道外');
   const approach=screen==='run'?s.approach:null;
@@ -1013,8 +1019,10 @@ function paintCameraTray(){
   const holder=screen==='base'?$('#base-media'):watching()||screen==='lift'?$('#station-media'):$('.ride-actions');
   const tools=$('.camera-tray');
   if(tools.parentElement!==holder)holder.prepend(tools);
-  $('#tray-tools').hidden=!(tray||screen==='base');
-  $('#tray-toggle').setAttribute('aria-expanded',String(tray));
+  $('#tray-tools').hidden=!tray;
+  $('#tray-tools [data-act="view"]').hidden=screen==='base';
+  const toggle=$('#tray-toggle'),name=screen==='base'?t('拍照与录像','Photo and video'):t('机位、拍照和录像','Camera, photo and video');
+  toggle.setAttribute('aria-expanded',String(tray));toggle.setAttribute('aria-label',name);toggle.title=name;
   paintRecordButton();
 }
 
@@ -1155,9 +1163,6 @@ function action(a){
     clearInputs();world.trailhead(route);hudVisible(true);paintHUD();refreshMusic();return;
   }
   if(a==='launch-trail'&&screen==='trailhead')return launch(world.sim.route);
-  if(a==='continue-base')return continueDescent();
-  if(a==='continue-piste'&&basePisteLine)return continueDescent(basePisteLine);
-  if(a==='look-hall'&&screen==='base'){world.lookAtBaseHall();return;}
   if(a==='clear-marks')return resetMapMarks();
   if(a==='apply-route'||a==='join-map-route'){
     const r=panelRoute(),mode=currentMapActions()[a==='apply-route'?0:1];
@@ -1200,9 +1205,12 @@ function action(a){
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||busy||booting||b.disabled)return;
-  if(b.dataset.drive&&e.detail===0){beginDirection(b.dataset.drive);return;}
-  if(b.dataset.preview){if(e.detail===0)portraits.activate(b);}
-  else if(b.dataset.choice)setChoice(b.dataset.choice,b.dataset.value);
+  if(b.dataset.drive){
+    if(e.detail===0&&!page&&(screen==='base'||watching()))beginDirection(b.dataset.drive);
+    return;
+  }
+  if(b.dataset.preview)return; // A tap focuses the portrait but is not an orbit gesture.
+  if(b.dataset.choice)setChoice(b.dataset.choice,b.dataset.value);
   else if(b.dataset.act)action(b.dataset.act);
   else if(b.dataset.hold==='jump'&&e.detail===0&&screen==='run'&&!page)world.sim.jump();
 });
@@ -1250,8 +1258,10 @@ document.addEventListener('keydown',e=>{
   if(['KeyJ','KeyL','KeyU','KeyO'].includes(e.code)){e.preventDefault();keys.add(e.code);updateInputs();return;}
   const way=keyDirection[e.code];
   if(way&&screen!=='lift'){
-    if(screen==='base'&&e.repeat&&!keys.has(e.code))return;
-    e.preventDefault();if(!e.repeat&&!keys.has(e.code))beginDirection(way);
+    e.preventDefault();if(e.repeat&&!keys.has(e.code))return;
+    const atBase=screen==='base';
+    if(!e.repeat&&!keys.has(e.code))beginDirection(way);
+    if(atBase&&screen==='run'&&(way==='left'||way==='right'))return;
     keys.add(e.code);updateInputs();return;
   }
   if(screen!=='run')return;
@@ -1272,8 +1282,11 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!busy&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');});
 for(const b of $$('.dir-key')){
   b.addEventListener('pointerdown',e=>{
-    if(page||busy||e.button!==0||!beginDirection(b.dataset.drive))return;
-    e.preventDefault();b.setPointerCapture(e.pointerId);drivePointers.set(e.pointerId,b.dataset.drive);updateInputs();
+    const atBase=screen==='base',way=b.dataset.drive;
+    if(page||busy||e.button!==0||!beginDirection(way))return;
+    e.preventDefault();
+    if(atBase&&screen==='run'&&(way==='left'||way==='right'))return;
+    b.setPointerCapture(e.pointerId);drivePointers.set(e.pointerId,way);updateInputs();
   });
   for(const type of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(type,e=>{
     if(drivePointers.delete(e.pointerId))updateInputs();
@@ -1297,10 +1310,11 @@ function touchPair(){const [a,b]=[...touches.values()];return a&&b?{x:(a.x+b.x)/
 function touchStart(e){
   if(page||!videoDialog().hidden||!inWorld()||(e.button!==0&&e.button!==2))return;
   const pad=e.currentTarget.id==='steering',mouse=e.pointerType==='mouse';
-  const steer=screen==='run'&&(pad||(!mouse&&e.clientX<innerWidth*.44));
+  const app=isMiniTool?$('#app'):null,sideways=sidewaysTool();
+  const [x,y]=pointerPoint(e,app,sideways);
+  const steer=screen==='run'&&(pad||(!mouse&&x<(app?.clientWidth||innerWidth)*.44));
   e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);
-  touches.set(e.pointerId,{x:e.clientX,y:e.clientY,startX:e.clientX,startY:e.clientY,
-    role:steer?'steer':'look'});
+  touches.set(e.pointerId,{x,y,startX:x,startY:y,sideways,role:steer?'steer':'look'});
   if(touches.size>=2){
     const fingers=[...touches.values()];
     if(screen==='run'&&fingers.length===2&&fingers[0].role!==fingers[1].role)return;
@@ -1310,7 +1324,10 @@ function touchStart(e){
 }
 function touchMove(e){
   const pt=touches.get(e.pointerId);if(!pt||!world)return;
-  const dx=e.clientX-pt.x,dy=e.clientY-pt.y;pt.x=e.clientX;pt.y=e.clientY;
+  const app=isMiniTool?$('#app'):null,sideways=sidewaysTool();
+  if(sideways!==pt.sideways){touchEnd(e);return;}
+  const [x,y]=pointerPoint(e,app,sideways);
+  const dx=x-pt.x,dy=y-pt.y;pt.x=x;pt.y=y;
   if(multi&&touches.size>=2){
     const pair=touchPair();
     const mx=pair.x-multi.x,my=pair.y-multi.y;
@@ -1318,7 +1335,7 @@ function touchMove(e){
     multi=pair;return;
   }
   if(pt.role==='look'){world.orbit(dx,dy);return;}
-  const range=Math.max(40,Math.min(innerWidth,innerHeight)*.16);
+  const range=Math.max(40,Math.min(app?.clientWidth||innerWidth,app?.clientHeight||innerHeight)*.16);
   drag=clamp((pt.x-pt.startX)/range,-1,1);trim=clamp((pt.startY-pt.y)/range,-1,1);updateInputs();
 }
 function touchEnd(e){

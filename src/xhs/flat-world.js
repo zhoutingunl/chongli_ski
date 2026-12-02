@@ -108,7 +108,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
   }
   function stage(route,arrivalLift){
     helmet.reset();
-    const place=data.summitPlaces[route.resort];
+    const place=navigation.summitSpawn(route.resort);
     const lift=arrivalLift||data.lifts.find(l=>l.id===place.liftId);
     gates(route,place,route.resort,lift,place.stationEnd,true);
   }
@@ -158,7 +158,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
     const {lift,dir}=ride,side=lift.resort,end=dir<0?'bottom':'top';
     const route=data.routes.find(r=>r.id===side+'-classic');
     if(end==='top'){climate.arriveUpperStation(opts.time);refreshClimate();}
-    const place=end==='top'&&navigation.upperStation(lift);
+    const place=end==='top'&&navigation.summitSpawn(side,lift);
     if(place)gates(place.route,place,side,lift,end,navigation.isSummitStation(lift));
     else {
       const position=navigation.stationExit(lift,end);
@@ -272,13 +272,19 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
       ctx.fillStyle=night?'#f9e5be':'#204857';ctx.strokeStyle=night?'#253044':'#f3f4e8';
       const placed=[];
       for(const opt of marker.options){
-        const anchor=opt.paintPosition||opt.position;
-        if(!anchor)continue;
-        const [ax,ay]=position(...anchor),forward=mapHeading+yaw;
-        const view=Math.atan2(anchor[0]-sim.x,sim.z-anchor[1]);
-        if(Math.cos(view-forward)<.28||ax<8||ax>w-8||ay<10||ay>h-16)continue;
-        const status=marker.type==='summit'&&pisteProgress?.status(marker.resort,opt);
-        const text=(status==='new'?(opts.language==='en'?'NEW · ':'未滑过 · '):status==='visited'?'✓ ':'')+label(opt.name)+(opt.destination?' → '+label(opt.destination):'');
+        const visible=anchor=>{
+          if(!anchor)return false;
+          const [ax,ay]=position(...anchor),view=Math.atan2(anchor[0]-sim.x,sim.z-anchor[1]);
+          return Math.cos(view-mapHeading-yaw)>=.28&&ax>=8&&ax<=w-8&&ay>=10&&ay<=h-16;
+        };
+        // Select one readable label per outlet in the top-down view. The 3D
+        // view instead repeats paint along the line as the skier approaches.
+        const mark=opt.marks?.slice().reverse().find(m=>visible(m.position));
+        const anchor=mark?.position||opt.paintPosition||opt.position;
+        if(!visible(anchor))continue;
+        const [ax,ay]=position(...anchor),status=marker.type==='summit'&&pisteProgress?.status(marker.resort,opt);
+        const text=(status==='new'?(opts.language==='en'?'NEW · ':'未滑过 · '):status==='visited'?'✓ ':'')+
+          (marker.type==='base'?t(opt.name,opt.en):label(opt.name))+(opt.destination?' → '+label(opt.destination):'');
         ctx.fillStyle=status==='new'?(night?'#ffd57a':'#9b4219'):(night?'#f9e5be':'#204857');
         const width=ctx.measureText(text).width;
         const tx=clamp(ax,width*.55+5,w-width*.55-5);
@@ -286,7 +292,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
         for(const old of placed)if(Math.abs(tx-old.x)<(width+old.width)*.5+5&&Math.abs(ty-old.y)<19)ty=old.y+18;
         placed.push({x:tx,y:ty,width});
         ctx.strokeText(text,tx,ty);ctx.fillText(text,tx,ty);
-        ctx.save();ctx.translate(ax,ay+6);ctx.rotate(opt.heading+bearing);
+        ctx.save();ctx.translate(ax,ay+6);ctx.rotate((mark?mark.heading+mark.turn:opt.heading)+bearing);
         ctx.beginPath();ctx.moveTo(0,-4);ctx.lineTo(3.6,3);ctx.lineTo(-3.6,3);ctx.closePath();ctx.fill();ctx.restore();
       }
       ctx.restore();
@@ -332,8 +338,8 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
     },
     get conditions(){return conditions;},
     get station(){return station;},
-    continueAtBase(line){
-      if(!sim.continueAtBase(line,this.facing))return false;
+    continueAtBase(line,heading=this.facing){
+      if(!sim.continueAtBase(line,heading))return false;
       resetView();draw();kick();return true;
     },
     recoverToPiste(){

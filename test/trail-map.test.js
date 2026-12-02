@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {Raycaster,Vector3} from 'three';
 import {namedTrailhead,prepareMountain} from '../src/mountain.js';
 import {buildSnowIsland} from '../src/mountain-map-snow.js';
-import {mapElevationScale,mapPistes,mapResortPeaks,mapRouteSide,mapTapHandler,mapTerrainPoints,nearestMapPiste,sampleMapPath} from '../src/piste-map-data.js';
+import {mapElevationScale,mapEventScope,mapPistes,mapResortPeaks,mapRouteSide,mapTapHandler,mapTerrainPoints,nearestMapPiste,sampleMapPath} from '../src/piste-map-data.js';
 
 const data=prepareMountain(JSON.parse(readFileSync(new URL('../public/assets/geo/mountain.json',import.meta.url),'utf8')));
 
@@ -79,6 +79,17 @@ test('只有连续点击同一条雪道才直达道口，拖动和空白会取�
   taps.tap(a,at(10));taps.tap(b,at(110));taps.reset();taps.tap(b,at(200));taps.tap(null,at(210));
   taps.tap(b,at(220));taps.tap(b,at(350,8));
   assert.deepEqual(events,['pick:a','pick:b','pick:b','pick:b','open:b']);
+});
+
+test('地图移除手势监听时不依赖旧 WebView 缺失的 signal 选项',()=>{
+  const target=new EventTarget(),{listen,clear}=mapEventScope(target);
+  let calls=0;
+  const wheel=()=>target.dispatchEvent(new Event('wheel',{cancelable:true}));
+  listen('wheel',event=>{calls++;event.preventDefault();},{passive:false});
+  assert.equal(wheel(),false);
+  clear();clear();
+  assert.equal(wheel(),true);
+  assert.equal(calls,1);
 });
 
 test('直达金莲花时在可见道口停下，不从前接雪段出发',()=>{

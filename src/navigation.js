@@ -1,6 +1,7 @@
 import {clamp, SkiRoute} from './mountain.js';
 import {label} from './language.js';
 import {arrivalLift} from './lift-access.js';
+import {baseChoice} from './base-guide.js';
 
 const navigators = new WeakMap();
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -686,7 +687,11 @@ export function createSkiNavigation(data) {
     if(guide&&distance(foot,guide.position)<2){
       const opts=guide.options;
       const best=opts.reduce((a,b)=>Math.abs(angleDiff(heading,a.selectionHeading))<=Math.abs(angleDiff(heading,b.selectionHeading))?a:b);
-      const opt=(preferred&&opts.find(o=>o.choiceId===preferred))||best;
+      // The initial view follows the actual snow line, not the fanned-out
+      // labels. Only use its outlet while the skier is still facing that way.
+      const spawn=guide.spawnOutlet;
+      const initial=!preferred&&spawn&&Math.abs(angleDiff(heading,spawn.heading))<1e-5?spawn:null;
+      const opt=(preferred&&opts.find(o=>o.choiceId===preferred))||initial||best;
       return stopOutsideTerminal(opt.plan,structures,data);
     }
     if(distance(foot,place.position)>6){
@@ -835,6 +840,25 @@ export function createSkiNavigation(data) {
         target:[foot[0]+13*Math.sin(heading),foot[1]-13*Math.cos(heading)],targetHeight:1.1,fov:64}};
     upperStations.set(lift.id,place);return place;
   }
+  function summitSpawn(side,lift,random=Math.random){
+    const place=lift?upperStation(lift):data.summitPlaces[side];
+    if(!place||lift&&!isSummitStation(lift))return place;
+    const exits=place.guide?.options??(apronLines.get(side)||[]).map(({opt,plan})=>({...opt,plan}));
+    // Count physical directions, not destinations or the separated bearings of
+    // the painted names. Where paths share the first few metres, keep the
+    // nearest piste along that opening instead of weighting it several times.
+    const distinct=[];
+    for(const exit of [...exits].sort((a,b)=>a.plan.approach.endDistance-b.plan.approach.endDistance)){
+      if(!distinct.some(other=>Math.abs(angleDiff(exit.heading,other.heading))<.15))distinct.push(exit);
+    }
+    if(!distinct.length)return place;
+    const outlet=distinct.length===1?distinct[0]:distinct[Math.floor(random()*distinct.length)];
+    const {heading}=outlet,foot=place.position,view=place.camera;
+    const along=metres=>[foot[0]+metres*Math.sin(heading),foot[1]-metres*Math.cos(heading)];
+    return {...place,heading,route:outlet.plan,
+      guide:place.guide&&{...place.guide,spawnOutlet:outlet},
+      camera:{...view,position:along(-distance(foot,view.position)),target:along(distance(foot,view.target))}};
+  }
   function guidanceOn(route){
     return network.guidanceOn(typeof route==='string'?(network.routeFor(route)||network.lines.get(route)):route);
   }
@@ -957,7 +981,12 @@ export function createSkiNavigation(data) {
     ]
   };
   function nearbyChoices(sim){
-    if(!sim?.route || !['summit','trailhead','run','station'].includes(sim.mode))return null;
+    if(!sim?.route)return null;
+    if(sim.mode==='finished')return baseGuide(sim);
+    if(!['summit','trailhead','run','station'].includes(sim.mode))return null;
+    if(sim.mode==='run'&&sim.route.valleyEntry&&sim.approach&&!sim.freeSnowfront&&Math.abs(sim.offset)<28&&sim.along<72){
+      return guideSite([sim.route]);
+    }
     const {x,z}=sim,local=sim.upperGuide;
     if(local&&distance([x,z],local.position)<34)return local;
     const side=nearestApron(x,z);
@@ -1068,6 +1097,23 @@ export function createSkiNavigation(data) {
     const [hit]=nearestSegments(foot,[outlet.line],route.destination);
     return connectPiste(foot,hit,outlet.onward);
   }
+  const connectorGuides=new WeakMap();
+  function guideSite(plans){
+    if(!plans.length)return null;
+    const first=plans[0],position=first.points[0];
+    if(plans.length===1&&connectorGuides.has(first))return connectorGuides.get(first);
+    const site={type:'base',id:'base/'+pointKey(position),position,resort:first.resort,options:plans.map(baseChoice)};
+    if(plans.length===1)connectorGuides.set(first,site);
+    return site;
+  }
+  let baseCache;
+  function baseGuide(sim){
+    if(baseCache?.route===sim.route&&baseCache.x===sim.x&&baseCache.z===sim.z)return baseCache.site;
+    const primary=valleyLine(sim),alternate=primary?.finishKind==='lift-link'?valleyLine(sim,true):null;
+    const site=guideSite([primary,alternate].filter(Boolean));
+    baseCache={route:sim.route,x:sim.x,z:sim.z,site};
+    return site;
+  }
   function recoveryLine(sim){
     const foot=[sim.x,sim.z],candidates=[];
     for(const line of network.lines.values()){
@@ -1097,7 +1143,7 @@ export function createSkiNavigation(data) {
     }
     return best;
   }
-  const nav={signs,stationsOn,changeBranch,departure,summitHeading,stationExit,upperStation,isSummitStation,guidanceOn,guidance,safeRun,alignTravel,nearbyChoices,recoveryLine,valleyLine,canonical:id=>network.routeFor(id)};
+  const nav={signs,stationsOn,changeBranch,departure,summitHeading,summitSpawn,stationExit,upperStation,isSummitStation,guidanceOn,guidance,safeRun,alignTravel,nearbyChoices,recoveryLine,valleyLine,canonical:id=>network.routeFor(id)};
   navigators.set(data,nav);return nav;
 }
 
