@@ -1,11 +1,13 @@
 html[data-douyin],html[data-douyin] body{overflow:hidden;overscroll-behavior:none}
 html[data-douyin] #boot-status{margin:0 0 .55rem;font-size:12px;color:#f6e9d0}
 html[data-douyin] #boot-status[hidden],html[data-douyin] .lobby-english{display:none!important}
+html[data-douyin] #hud{--pad-key:clamp(44px,9.4vh,55px)}
 html[data-douyin] .hud-tools button,html[data-douyin] .dir-key,html[data-douyin] #view-shortcut{min-width:44px;min-height:44px}
 html[data-douyin] #overlay.screen:not(.active){visibility:hidden;opacity:0;pointer-events:none}
 html[data-douyin] #overlay.screen.active{overscroll-behavior:contain}
 html[data-douyin] #orientation-hint{display:none;position:fixed;inset:0;z-index:250;place-items:center;background:#15262f;color:#fbf5e4;text-align:center;padding:24px}
 html[data-douyin] #orientation-hint strong{font-size:23px}
-@media (pointer:coarse) and (orientation:landscape){
+@media (orientation:portrait){
+  html[data-douyin] #app{visibility:hidden}
   html[data-douyin] #orientation-hint{display:grid}
 }

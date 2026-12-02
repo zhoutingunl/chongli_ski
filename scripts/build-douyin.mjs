@@ -13,8 +13,8 @@ const {version}=JSON.parse(await source('package.json'));
 const slug=version.replaceAll('.','_');
 const assetZip=process.argv[2]&&path.resolve(process.argv[2]);
 if(!assetZip)throw Error('Usage: npm run release:douyin -- path/to/xhs-asset-package.zip [output-directory]');
-const output=path.resolve(process.argv[3]||repoFile('releases/douyin_'+slug));
-const releaseName='ridgeline_douyin_'+slug+'.zip';
+const output=path.resolve(process.argv[3]||repoFile('releases/douyin_'+slug+'_landscape'));
+const releaseName='ridgeline_douyin_'+slug+'_landscape.zip';
 const validator=path.join(process.env.CODEX_HOME||path.join(homedir(),'.codex'),'skills/interactive-space/scripts/h5-validator');
 await stat(validator);
 await stat(output).then(()=>{throw Error('Output exists; choose a new output directory: '+output);},
@@ -94,7 +94,7 @@ try{
     .replace('<span>KM / H</span>','<span>公里／小时</span>')
     .replace('<section id="overlay" hidden','<section id="overlay" class="screen" aria-hidden="true" hidden')
     .replace('<div class="overlay-inner">','<div class="overlay-inner modal-card">')
-    .replace('</body>','<div id="orientation-hint" role="status"><div><strong>请竖屏滑雪</strong><p>把手机转回竖屏即可继续。</p></div></div>\n</body>')
+    .replace('</body>','<div id="orientation-hint" role="status"><div><strong>请横屏滑雪</strong><p>把手机横过来即可开始或继续。</p></div></div>\n</body>')
     .replace(/<button[^>]+data-act="fullscreen"[^>]*><\/button>/,'<button data-act="fullscreen" hidden disabled></button>')
     .replace(/<main id="home">[\s\S]*?<\/main>/,home=>home.replace(/<button\b/g,'<button data-start-ready disabled'))
     .replace('<div class="departure-resort">','<p id="boot-status" role="status">正在准备滑雪，请稍候。</p><div class="departure-resort">')

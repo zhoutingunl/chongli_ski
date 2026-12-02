@@ -1,4 +1,4 @@
-"""Exercise the actual offline interactive-space ZIP on a portrait phone."""
+"""Exercise the actual offline interactive-space ZIP on a landscape phone."""
 import argparse
 from importlib import import_module
 from pathlib import Path
@@ -23,8 +23,22 @@ BLOCK = """(() => {
 })();"""
 
 def check_layout(page):
-    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert page.evaluate('innerWidth > innerHeight && document.documentElement.scrollWidth <= innerWidth')
     assert page.locator('#orientation-hint').is_hidden()
+
+def check_controls(page,selector):
+    boxes=page.locator(selector).evaluate_all('nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON())')
+    viewport=page.viewport_size
+    assert boxes and all(b['width']>=44 and b['height']>=44 for b in boxes),boxes
+    assert all(0<=b['left']<b['right']<=viewport['width'] and 0<=b['top']<b['bottom']<=viewport['height'] for b in boxes),boxes
+    assert all(min(a['right'],b['right'])<=max(a['left'],b['left']) or
+        min(a['bottom'],b['bottom'])<=max(a['top'],b['top']) for i,a in enumerate(boxes) for b in boxes[i+1:]),boxes
+
+def check_portrait_hint(page):
+    hint=page.locator('#orientation-hint')
+    hint.wait_for()
+    assert '请横屏滑雪' in hint.inner_text()
+    assert page.locator('#app').is_hidden()
 
 def ready(page,origin):
     page.goto(origin,wait_until='domcontentloaded')
@@ -34,7 +48,8 @@ def ready(page,origin):
     check_layout(page)
 
 def run_world(browser,origin,out):
-    context=browser.new_context(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)
+    landscape={'width':844,'height':390}
+    context=browser.new_context(viewport=landscape,has_touch=True,is_mobile=True)
     context.add_init_script(BLOCK)
     external=[]
     def route_request(route):
@@ -77,7 +92,15 @@ def run_world(browser,origin,out):
     hud.locator('[data-drive=up]').tap()
     hud.locator('#view-shortcut').wait_for(timeout=30000)
     page.wait_for_function("parseInt(document.querySelector('#speed').textContent,10)>5",timeout=30000)
-    if out: page.screenshot(path=out/'ski_portrait.png')
+    check_controls(page,'#direction-pad .dir-key, .hud-tools button:visible, #view-shortcut, .ride-actions .control:visible')
+    if out: page.screenshot(path=out/'ski_landscape.png')
+    page.set_viewport_size({'width':390,'height':844})
+    check_portrait_hint(page)
+    page.wait_for_function("document.querySelector('#overlay').classList.contains('active')")
+    page.set_viewport_size(landscape)
+    check_layout(page)
+    page.locator('#pause-nav .resume').tap()
+    hud.wait_for()
     hud.locator('[data-act=pause]').tap()
     assert page.locator('#overlay.screen.active').is_visible()
     page.locator('#pause-nav [data-act=settings]').tap()
@@ -87,7 +110,7 @@ def run_world(browser,origin,out):
     page.locator('#home [data-act=start]:enabled').wait_for()
     assert '哈士奇' in page.locator('#kit-companion').inner_text()
     context.close()
-    print('PASS portrait, offline 3D map and descent, selected pet textures, ink scene, local storage',flush=True)
+    print('PASS landscape 3D map and descent, controls and orientation pause, pet textures, ink scene, local storage',flush=True)
 
 def run_fallback(browser,origin):
     context=browser.new_context(viewport={'width':360,'height':640},has_touch=True,is_mobile=True)
@@ -101,8 +124,11 @@ def run_fallback(browser,origin):
     };
     """)
     page=context.new_page()
-    ready(page,origin)
-    page.locator('#home [data-act=start]').tap()
+    page.goto(origin,wait_until='domcontentloaded')
+    check_portrait_hint(page)
+    page.set_viewport_size({'width':640,'height':360})
+    check_layout(page)
+    page.locator('#home [data-act=start]:enabled').tap()
     page.locator('#flat-view:not([hidden])').wait_for(timeout=60000)
     page.wait_for_function("""() => {
       const c=document.querySelector('#flat-view');
@@ -111,7 +137,7 @@ def run_fallback(browser,origin):
     assert page.evaluate('window.webglRequests')==[]
     assert page.evaluate('window.forbidden')==[]
     context.close()
-    print('PASS narrow phone and lightweight snow view without modern WebGL runtime',flush=True)
+    print('PASS portrait entry hint and compact landscape with lightweight snow view',flush=True)
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()

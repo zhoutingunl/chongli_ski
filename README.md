@@ -127,16 +127,16 @@ npm run test:browser
 
 ## 抖音互动空间
 
-抖音版以竖屏触控为主。双雪场、雪道图、艺术画境及猫狗伴跑使用包内素材。滑行记录和偏好留在本机，不接入公开排行、账号同步或相册权限。三维内核不可用时，自动进入轻量雪道视图。
+抖音版默认横屏触控。竖屏打开时提示横过手机，滑行中转回竖屏会暂停。双雪场、雪道图、艺术画境及猫狗伴跑使用包内素材。滑行记录和偏好留在本机，不接入公开排行、账号同步或相册权限。三维内核不可用时，自动进入轻量雪道视图。
 
 先安装官方 `interactive-space` Skill，再从本仓库根目录执行以下命令。输入 ZIP 只用于复用同版本的预处理素材，脚本会重新编译抖音版代码，并由官方校验器分别扫描目录和 ZIP。整个过程不递增版本，不上传或提审。[官方安装说明](https://lf3-static.bytednsdoc.com/obj/eden-cn/42eh7nulojnupk/install.md)
 
 ```bash
 npm run release:douyin -- "releases/1.26.13-20261202_215550/山脊之间-小红书小工具-1.26.13.zip"
-python3 scripts/browser-tests/douyin-release.py releases/douyin_1_26_13/ridgeline_douyin_1_26_13.zip
+python3 scripts/browser-tests/douyin-release.py releases/douyin_1_26_13_landscape/ridgeline_douyin_1_26_13_landscape.zip
 ```
 
-第一条命令输出根目录直接含 `index.html` 的 ZIP 和单独的 300 × 300 图标。如果要给同一版本重新出包，可在素材 ZIP 后加一个新的输出目录。上传时使用作品名「山脊之间」，选择竖屏，关闭平台 AI 能力。
+第一条命令输出根目录直接含 `index.html` 的 ZIP 和单独的 300 × 300 图标。如果要给同一版本重新出包，可在素材 ZIP 后加一个新的输出目录。上传时使用作品名「山脊之间」，选择横屏，关闭平台 AI 能力。
 
 ## 源码入口
 

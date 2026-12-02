@@ -1150,10 +1150,10 @@ for(const el of [$('#gl'),$('#steering')]){
   el.addEventListener('contextmenu',e=>e.preventDefault());
 }
 if(isDouyin){
-  const landscape=matchMedia('(pointer:coarse) and (orientation:landscape)');
-  const pauseOnRotate=()=>{if(landscape.matches&&screen==='run'&&!page)openPanel('view');};
-  if(landscape.addEventListener)landscape.addEventListener('change',pauseOnRotate);
-  else landscape.addListener(pauseOnRotate);
+  const portrait=matchMedia('(orientation:portrait)');
+  const pauseOnRotate=()=>{if(portrait.matches&&screen==='run'&&!page)openPanel('view');};
+  if(portrait.addEventListener)portrait.addEventListener('change',pauseOnRotate);
+  else portrait.addListener(pauseOnRotate);
 }
 function finishBoot(){
   device=read(deviceKey,'');
