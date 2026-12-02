@@ -28,7 +28,6 @@ export function paintScenicControls(trial,screen,sim,prefs){
   const status=el('grove-status'),failed=latestGrove.state==='failed';
   status.hidden=trial.original||preset.id!==latestGrove.id||(!failed&&latestGrove.state!=='loading');
   const preparing=!status.hidden&&!failed;
-  el('scene-photo').disabled=preparing;el('scene-film').disabled=preparing&&el('scene-film').getAttribute('aria-pressed')!=='true';
   if(!status.hidden){
     status.firstElementChild.textContent=failed?t('近景林木加载失败','Nearby trees could not load'):t('正在铺展画境林木…','Preparing the painted woodland…');
     status.lastElementChild.hidden=!failed;status.lastElementChild.textContent=t('重试','Retry');
@@ -50,7 +49,6 @@ export function paintScenicControls(trial,screen,sim,prefs){
   el('scene-play').textContent=screen==='trailhead'?t('开滑','Ski now'):screen==='lift'?t('继续乘坐','Continue ride'):screen==='run'?t('继续滑行','Keep skiing'):t('回到雪场','Return to resort');
   el('scene-select-label').textContent=t('选择景观','Choose scene');
   el('scene-exit').textContent=t('结束试景','End trial');
-  el('scene-photo').textContent=t('拍照','Take photo');
   for(const [id,zh,en] of [['scene-prev','上一个景观','Previous scene'],['scene-next','下一个景观','Next scene']])
     el(id).setAttribute('aria-label',t(zh,en));
 }

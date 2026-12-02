@@ -70,7 +70,9 @@ def check(browser, origin, out, models, continuity_only=False):
         elif id=='husky':
             page.evaluate("companionField.start('follow',295,'wanlong-gold',6.4);companionField.advance(235,false,'follow')")
             samples=motion(page)
-            assert max(m['ahead'] for m in samples)>6 and any(m['waiting'] and 1.55<m['speed']<3.5 for m in samples)
+            assert max(m['ahead'] for m in samples)>6 and any(m['waiting'] and 1.55<m['speed']<3.5 for m in samples), [
+                (round(m['pose'],2),round(m['speed'],2),round(m['ahead'],2),m['waiting']) for m in samples[::12]
+            ]
             assert all(m['drawn'] for m in samples)
             page.evaluate("""() => {
               companionField.start('follow',295,'wanlong-gold',6.1);
@@ -90,6 +92,17 @@ def check(browser, origin, out, models, continuity_only=False):
             assert abs(wide['petScreen'][0])<1,(wide['petScreen'],wide['humanScreen'])
             results[id]={'distance':round(samples[-1]['distance'],2),'screen':wide['petScreen']}
         assert not errors,(id,errors)
+        if id!='bengal':
+            # Start from rest so the rider and dog accelerate together, as on
+            # the piste. An injected 39 km/h at spawn tests recovery instead.
+            page.evaluate("companionField.start('follow',335,'wanlong-gold',0);companionField.advance(480,false,'cruise',30)")
+            view=shot(page,out,id+'-cruise-45')
+            fast=[m for m in view['measurements'] if m['pose']*3.6>44.5]
+            assert len(fast)>60,(id,len(fast),view['speed']*3.6)
+            assert all(m['drawn'] and not m['waiting'] and m['pose']*3.6<45.05 for m in fast),(id,fast[-1])
+            furthest=max(m['distance'] for m in fast)
+            assert furthest<6,(id,furthest,[(round(m['pose']*3.6,1),round(m['distance'],2)) for m in fast[::30]])
+            results[id]['cruise']={'peakKph':round(max(m['pose'] for m in fast)*3.6,2),'maxGap':round(furthest,2),'frames':len(fast)}
         results[id]['continuity']=continuity
         print(id,results[id],flush=True)
         page.close()
@@ -105,7 +118,8 @@ def main():
     with socket.socket() as sock:
         sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     origin=f'http://127.0.0.1:{port}'
-    server=subprocess.Popen(['node','node_modules/vite/bin/vite.js','--host','127.0.0.1','--port',str(port),'--strictPort'],cwd=ROOT,stdout=subprocess.DEVNULL)
+    vite=f"import{{createServer}}from 'vite';await(await createServer({{server:{{host:'127.0.0.1',port:{port},strictPort:true,hmr:false,watch:null}}}})).listen()"
+    server=subprocess.Popen(['node','--input-type=module','-e',vite],cwd=ROOT,stdout=subprocess.DEVNULL)
     try:
         for _ in range(80):
             try:

@@ -78,6 +78,12 @@ export class CompanionRun {
     this.age+=moving?dt:0;
     const separation=Math.hypot(this.x-owner.x,this.z-owner.z);
     const scout=this.behavior==='scout',close=this.behavior==='close',wide=this.behavior==='wide';
+    const scoutCanWait=ownerPace<8.1;
+    const scoutLead=mix(8.7,2.6,smooth(clamp((ownerPace-7.4)/3.2,0,1)));
+    // Reserve the extra sprint speed for fast runs and recovery. At an easy
+    // pace the scouting dog must still have room to brake before the rider.
+    const formationPace=scout?mix(Math.min(8.6,this.pace),this.pace,
+      smooth(clamp((ownerPace-7.0)/3.7,0,1))):this.pace;
     const ahead=(this.x-owner.x)*fx+(this.z-owner.z)*fz;
     const lateral=(this.x-owner.x)*sx+(this.z-owner.z)*sz;
     if(!this.recovering&&(ahead<-8.5||separation>13||this.stuck>.30)){
@@ -89,16 +95,18 @@ export class CompanionRun {
     if(this.waiting){
       this.waitAge+=dt;
       const turned=Math.abs(wrap(p-this.waitStartBearing))>(scout?.78:1.13);
-      if(!running||turned||(moving&&(scout?ahead<1.95||ownerPace>this.pace+2:
+      if(!running||turned||(moving&&(scout?ahead<1.95||!scoutCanWait:
         ahead<.38||ownerPace>5.65||(this.waitAge>2.40&&ownerPace>1.0)))){
         this.waiting=false;this.waitCooldown=scout?4.2:2.85;
       }
     }else if(!this.recovering&&running&&this.waitCooldown===0&&(scout?
-      ahead>6.6:
+      scoutCanWait&&ahead>6.6:
       !close&&!wide&&ahead>.83&&ahead<4.7&&ownerPace<3.32)){
       this.waiting=true;this.waitAge=0;this.waitFacing=this.heading;this.waitStartBearing=p;
     }
-    let lead=scout?(running&&moving&&this.waitCooldown===0?8.7:-.68):wide?-.88+.69*Math.sin(this.age*.36):
+    // At fast cruise the dog stays nearer rather than repeatedly sprinting
+    // ahead, waiting and falling outside the rider's field of view.
+    let lead=scout?(running&&moving&&this.waitCooldown===0?scoutLead:-.68):wide?-.88+.69*Math.sin(this.age*.36):
       close?.61+.53*Math.sin(this.age*.62):-.45+1.70*Math.sin(this.age*.34);
     let outside=this.side*(moving?this.gap+.21*Math.min(1,Math.abs(owner.edge||0)):this.gap-.12);
     const easy=moving&&ownerPace<2.36&&!owner.airborne&&Math.abs(owner.edge||0)<.34&&
@@ -169,7 +177,7 @@ export class CompanionRun {
       const progress=clamp(forwardError*2.0,-8,7.5),catchup=range>3.2?Math.min(2.4,range*.18):0;
       let target=this.waiting?(scout?1.58:0):crossing?clamp(ownerPace+1.35,2.25,3.85):
         this.recovering?Math.min(this.pace,ownerPace+range*1.8):
-        clamp(moving?ownerPace+progress+catchup:range*2,0,moving?this.pace:3.0);
+        clamp(moving?ownerPace+progress+catchup:range*2,0,moving?formationPace:3.0);
       if(avoid||this.recovering)target*=blocked?0:clamp(1.15*Math.cos(wrap(wanted-this.heading)),0,1);
       const response=mix(this.speed,target,1-Math.exp(-dt*(this.waiting?9.3:6.9)));
       let speed=scout?this.speed+clamp(response-this.speed,-4.65*dt,5.1*dt):response;

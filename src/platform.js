@@ -1,9 +1,7 @@
-import {canShareVideo,shareVideoFile} from './web-video-export.js';
 export {TiltSteering} from './tilt.js';
 
 export const isMiniTool = false;
 export const motionSupported = true;
-export const videoSaveAvailable = () => true;
 export const initializePlatform = () => undefined;
 
 export function read(key, fallback) {
@@ -23,14 +21,6 @@ export async function fullscreen() {
   if (matchMedia('(pointer:coarse)').matches || navigator.maxTouchPoints > 0)
     window.screen.orientation?.lock?.('landscape').catch(()=>{});
   return true;
-}
-
-export async function saveGameVideo(blob,name) {
-  const url = URL.createObjectURL(blob), link = document.createElement('a');
-  link.href = url; link.download = name;
-  document.body.append(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 20000);
-  return null;
 }
 
 export async function loadData(name) {
@@ -54,18 +44,3 @@ export const cloudWrite = async () => null;
 export function gameVibration(type){
   if(typeof navigator.vibrate==='function')navigator.vibrate({light:15,medium:28,heavy:42}[type]);
 }
-
-export function photoActions(file){
-  let share=false;
-  try { share=!!file&&!!navigator.share&&!!navigator.canShare?.({files:[file]}); } catch {}
-  return {share:share?'image':null,save:true};
-}
-export const sharePhoto=(image,file)=>navigator.share({files:[file]});
-export function savePhoto(image,file,name){
-  const link=document.createElement('a');
-  link.href=image;link.download=name||file?.name||'chongli-ski.jpg';
-  document.body.append(link);link.click();link.remove();
-}
-
-export const canPublishVideo=video=>canShareVideo(video?.file);
-export const publishVideo=video=>shareVideoFile(video.file);

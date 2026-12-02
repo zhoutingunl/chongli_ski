@@ -94,7 +94,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
     x,z,footprint,radius:Math.max(...footprint.map(([px,pz])=>Math.hypot(px-x,pz-z)))
   }));
   const input={steer:0,trim:0,brake:false,boost:false,lookX:0,lookY:0};
-  let station=null,ride=null,paused=false,active=false,videoCanvasLocked=false;
+  let station=null,ride=null,paused=false,active=false;
   let yaw=0,zoom=1,panX=0,panY=0,frame=0,last=0,hudAge=0,snowMarks=[];
   const glideCamera=new GlideCamera();
   let previewRoute=null,mapHeading=0,lookUntil=0;
@@ -184,7 +184,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
   }
   function draw(dt=0){
     if(!active||!sim.route)return;
-    const w=videoCanvasLocked?canvas.width:canvas.clientWidth,h=videoCanvasLocked?canvas.height:canvas.clientHeight;
+    const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
     if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
     const subject=station?.view==='lodge'?site('lodge'):null;
@@ -331,11 +331,6 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
   return {
     flat:true,sim,input,start,stage,trailhead,pushOff,beginRide,leaveRide,
     beforeDeparture:ready=>helmet.beforeDeparture(ready),
-    photoFrame(){draw();return canvas;},
-    lockVideoCanvas(){
-      videoCanvasLocked=true;canvas.classList.add('video-frame-locked');
-      return ()=>{videoCanvasLocked=false;canvas.classList.remove('video-frame-locked');redraw();};
-    },
     get conditions(){return conditions;},
     get station(){return station;},
     continueAtBase(line,heading=this.facing){

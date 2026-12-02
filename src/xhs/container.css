@@ -15,8 +15,7 @@
 
 button:focus {outline:2px solid #e8c583;outline-offset:2px}
 @supports selector(:focus-visible) {button:focus:not(:focus-visible) {outline:none}}
-.no-flex-gap #tray-tools button+button,.no-flex-gap .station-actions button+button,.no-flex-gap .settings-tools button+button {margin-left:6px}
-.no-flex-gap #base-media #tray-tools {margin-top:6px}
+.no-flex-gap .station-actions button+button,.no-flex-gap .settings-tools button+button {margin-left:6px}
 .no-flex-gap .steering-tools #near-lift:not([hidden]) {margin-bottom:6px}
 .no-flex-gap .game-top>*+* {margin-top:7px}
 .no-flex-gap #hud:not(.watching) .hud-current .piste {margin-left:10px}
@@ -28,9 +27,6 @@ button:focus {outline:2px solid #e8c583;outline-offset:2px}
 
 }
 
-#video-dialog {padding:calc(var(--tool-safe-top) + 6px) 14px calc(var(--tool-safe-bottom) + 6px)}
-#video-dialog video {max-height:56vh}
-#photo-dialog {padding:calc(var(--tool-safe-top) + 7px) calc(var(--tool-safe-right) + 10px) calc(var(--tool-safe-bottom) + 7px) calc(var(--tool-safe-left) + 10px)}
 
 /* Native top/bottom space has already been reserved outside #app, while
    media breakpoints still measure the host. Use the compact mast sooner. */

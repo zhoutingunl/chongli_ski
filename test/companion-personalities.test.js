@@ -17,7 +17,7 @@ function drive(pet,human,n,step=1/60,observe=()=>{}){
 
 test('雪道内外来回切换时，仍在镜头里的伴跑动物不会跳到滑手身边',()=>{
   for(const id of ['shiba','husky','collie','bengal'])for(const dt of [1/60,1/24,.085]){
-    const pet=sample(id),human=owner(15);
+    const pet=sample(id),human=owner(20);
     human.onTrail=false;
     for(let elapsed=0;pet.distance<19&&elapsed<7;elapsed+=dt)drive(pet,human,1,dt);
     assert.ok(pet.distance>=19&&companionDrawNear(pet.distance,true),JSON.stringify({id,dt,distance:pet.distance}));
@@ -146,6 +146,7 @@ test('幼年哈士奇前探后缓慢收速，一边走一边回看',()=>{
     let ahead=0,slow=0,restarted=false,last=0;
     drive(husky,human,Math.ceil(19/step),step,()=>{
       ahead=Math.max(ahead,human.z-husky.z);
+      assert.ok(husky.speed<=8.6+1e-6);
       if(husky.waiting){
         assert.ok((last-husky.speed)/step<=4.651);
         assert.ok(husky.speed>=1.55);
@@ -155,7 +156,7 @@ test('幼年哈士奇前探后缓慢收速，一边走一边回看',()=>{
       assert.ok(husky.x>1);
       last=husky.speed;
     });
-    assert.ok(ahead>6&&slow>4&&restarted,{ahead,slow,restarted});
+    assert.ok(ahead>6&&ahead<10&&slow>4&&restarted,{ahead,slow,restarted});
   }
 });
 

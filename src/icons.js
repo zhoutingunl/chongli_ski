@@ -19,7 +19,6 @@ const paths={
   cloud:'<path d="M6.7 18a4.4 4.4 0 0 1-.5-8.7 6 6 0 0 1 11.4-1.1A5 5 0 1 1 18 18Z"/>',
   dusk:'<path d="M3 17h18M6 20h12M7.2 14.4a5 5 0 0 1 9.6 0M12 3v3m7 .5-2 2m-12-2 2 2M1 13l3 .6m19-.6-3 .6"/>',
   check:'<path d="m4.8 12.2 4.3 4.5L19.6 6.6"/>',lift:'<path d="m1 6 22-4m-11 2v4l2 2M6 10h12l2 4v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5zM4 16h16m-8-6v6"/>',
-  camera:'<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="3.5"/>',
   rotate:'<g transform="rotate(-30 12 12)"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></g>',
   controls:'<path d="M7 8h10c2 0 3 1 4 6l.5 2.4c.5 2.7-1.9 3.3-3.5 1.6l-2-2H8l-2 2c-1.6 1.7-4 1.1-3.5-1.6L3 14c1-5 2-6 4-6Z"/><path d="M7.5 10v4m-2-2h4m6.5-1h.01m2 2h.01"/>',
   auto:'<path d="M20 4v6h-6M20 10a8 8 0 1 0 .2 5"/><circle cx="12" cy="12" r="2.2"/>',

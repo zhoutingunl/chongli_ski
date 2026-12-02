@@ -63,21 +63,11 @@ def check_runouts(browser, base):
             assert '本趟成绩' in summary.inner_text() and '1′ 00″' in summary.inner_text()
             assert not page.locator('#base-actions').is_visible()
             assert not page.locator('#steering').is_visible()
-            toggle = page.locator('#base-media #tray-toggle')
-            toggle.wait_for()
-            photo = page.locator('#base-media #tray-photo')
-            record = page.locator('#base-media #tray-record')
             pad = page.locator('#direction-pad').bounding_box()
             lift = page.locator('#base-lift').bounding_box()
             assert abs(lift['x']-pad['x'])<1 and lift['y']+lift['height']<=pad['y']
-            assert summary.bounding_box()['x']<844/2<toggle.bounding_box()['x']
-            assert not photo.is_visible() and not record.is_visible()
-            toggle.tap()
-            photo.wait_for()
-            record.wait_for()
-            assert toggle.get_attribute('aria-expanded') == 'true'
-            assert not page.locator('#base-media #tray-tools [data-act=view]').is_visible()
-            toggle.tap()
+            assert summary.bounding_box()['x']<844/2
+            assert page.locator('#base-media, #tray-photo, #tray-record, #photo-dialog, #video-dialog').count()==0
             page.get_by_role('button', name='芍药花', exact=False).and_(exits).tap()
             page.wait_for_function("runoutState().screen==='run' && runoutState().distance>653")
             assert page.evaluate('runoutState().target') == '芍药花'

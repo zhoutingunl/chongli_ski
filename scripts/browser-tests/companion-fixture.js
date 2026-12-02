@@ -75,7 +75,7 @@ window.companionField={
     for(let i=0;i<n;i++){
       const requested=typeof behavior==='number';
       input.steer=0;const pace=requested?behavior:behavior==='repro'?7.05-4.05*Math.min(1,Math.max(0,(benchTime-12000)/4400)):behavior==='wait'?1.22:behavior==='pace20'?20.65/3.6:6.25;
-      input.brake=sim.speed>pace;
+      input.brake=behavior!=='cruise'&&sim.speed>pace;
       input.boost=requested&&sim.speed<pace-.19;
       if(benchGround)companionRun.fastAge=-1;
       loop(benchTime+=1000/hz);

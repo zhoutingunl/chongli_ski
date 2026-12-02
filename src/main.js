@@ -11,23 +11,20 @@ import {loadMountain,clamp,resortName,formatTime,difficultyName,namedTrailhead} 
 import {TrailMap} from './map.js';
 import {mapDifficultyMatches,mapElevationScale,mapResortColors,mapResortPeaks,mapRouteSide,mapTrailColors} from './piste-map-data.js';
 import {changeMapSort,defaultMapSort,mapSortFields,mapTravelActions,sortedMapRoutes} from './map-routes.js';
-import {canRecordGame,recordGame,captureGameAudio,GAME_CLIP_SECONDS} from './game-recording.js';
-import {appleMobile,canShareVideo,shareVideoFile} from './web-video-export.js';
 import {ActivityMeter,activityTotals,mergeSkiProgress} from './ski-engagement.js';
 import {createRankings,rankSubmissionKey} from './activity-rankings.js';
-import {capturePhoto,createPhotoEditor} from './field-photo.js';
 import {descentTotals} from './piste-splits.js';
 import {baseDirections} from './base-guide.js';
 import {createPisteProgress,readPisteMarks} from './piste-progress.js';
 import {MountainSound} from './sound.js';
 import {MountainMusic,tracks,musicFor} from './music.js';
-import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,canPublishVideo,publishVideo,photoActions,savePhoto,videoSaveAvailable,saveGameVideo,engagementAvailable,cloudRead,cloudWrite,gameVibration,authorHintAvailable} from './platform.js';
+import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,engagementAvailable,cloudRead,cloudWrite,gameVibration,authorHintAvailable} from './platform.js';
 import {createMountainClimate,timeOptions,weatherOptions} from './environment.js';
 import {setLanguage,t,label} from './language.js';
 import {heading,button,choice,seg,row,settingsPanel,environmentPanel,controlsPanel} from './settings.js';
 
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const prefKey='ridgeline.preferences.v1',recordKey='ridgeline.descents.v1',pisteKey='ridgeline.pistes.v1',videoKey='ridgeline.videos.v1';
+const prefKey='ridgeline.preferences.v1',recordKey='ridgeline.descents.v1',pisteKey='ridgeline.pistes.v1';
 const activityKey='ridgeline.activity.v1',deviceKey='ridgeline.cloud-device.v1';
 const setupOptions={
   resort:[['wanlong','万龙'],['genting','云顶']],
@@ -74,7 +71,7 @@ let mapRegion='all',mapDifficulty='all',mapPicked=false,clearedMarks;
 let data,world,large,pisteProgress,routeId=prefs.resort+'-classic',mapId=routeId,summitChoice='';
 let sharedRouteId=new URLSearchParams(location.search).get('run');
 let lastArrival=null;
-let screen='home',page='',recordTab='distance',busy=false,toastTimer,focusBack,restoreRequested=false,recorded=false,tray=false;
+let screen='home',page='',recordTab='distance',busy=false,toastTimer,focusBack,restoreRequested=false,recorded=false;
 const keys=new Set(),holds=new Set(),touches=new Map(),drivePointers=new Map();
 let drag=0,trim=0,multi=null,backDepart=false;
 let activity,device;
@@ -82,7 +79,7 @@ const meter=new ActivityMeter();
 const rankings=createRankings(()=>{if(page==='records')renderPanel(true);},()=>page==='records'?recordTab:null);
 let cloudTimer,cloudBusy,cloudUnavailable=false,cloudStatus,cloudPending=false;
 let feedback,feedbackTime=-Infinity;
-let booting=isMiniTool, recording,clip,clipFocus,viewedClip,clockTimer,recordStart;
+let booting=isMiniTool;
 const keyDirection={ArrowUp:'up',KeyW:'up',ArrowLeft:'left',KeyA:'left',ArrowDown:'down',KeyS:'down',ArrowRight:'right',KeyD:'right'};
 const departureTurn={up:0,left:-.70,right:.70,down:Math.PI};
 const touchDevice=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0;
@@ -124,7 +121,7 @@ function showCameraMode(){
   const to=label(viewNames[first?prefs.outsideView:'first']);
   control.title=control.ariaLabel=t('切换至'+to+'视角','Switch to '+to+' camera');
   control.setAttribute('aria-pressed',String(first));control.hidden=screen==='lift'||!!world?.flat;
-  $('#tray-tools [data-act="view"]').hidden=!!world?.flat;
+  $('#view-shortcut').hidden=!!world?.flat;
 }
 const availableViews=()=>Object.entries(viewNames).filter(([id])=>id!=='tips'||avatarGear(prefs)!=='run');
 function switchCamera(view){
@@ -248,8 +245,7 @@ function setupText(){
   $('#lift-time-label').textContent=t('总用时','Time');
   $('#lift-average-label').textContent=t('均速','Average');
   $('#lift-peak-label').textContent=t('最高时速','Top speed');
-  paintRecordButton();
-  for(const [a,ic,txt] of [['fullscreen','expand',t('全屏显示','Fullscreen')],['pause','menu',t('暂停菜单','Pause menu')],['view','eye',label('切换视角')],['tray','back',t('机位、拍照和录像','Camera, photo and video')],['map','map',label('雪场地图')]]){
+  for(const [a,ic,txt] of [['fullscreen','expand',t('全屏显示','Fullscreen')],['pause','menu',t('暂停菜单','Pause menu')],['view','eye',label('切换视角')],['map','map',label('雪场地图')]]){
     const item=a==='fullscreen'?$('.top-tools [data-act="fullscreen"]'):a==='map'?$('.hud-tools [data-act="map"]'):$('#hud [data-act="'+a+'"]');
     item.innerHTML=glyph(ic,20);item.setAttribute('aria-label',txt);item.title=txt;
   }
@@ -267,7 +263,6 @@ function setupText(){
   $('#base-peak-label').textContent=t('最高时速','Top speed');
   $('#career-distance-label').textContent=t('累计滑行里程','Lifetime distance');
   $('#career-visits-label').textContent=t('雪道滑行次数','Piste visits');
-  $('#tray-photo-label').textContent=t('拍照','Photo');
   $('#base-explored-label').textContent=t('双雪场已探索','Pistes explored');
   if(screen==='base')paintBaseSummary(world.sim);
   $('#recover-piste').textContent=t('返回最近雪道','Return to nearest piste');
@@ -312,7 +307,7 @@ function updateInputs(){
   $('#steering').style.setProperty('--drag',(lateral*22)+'px');$('#steering').classList.toggle('edge-set',active&&Math.abs(lateral)>.72);
 }
 function hudVisible(show){
-  $('#home').hidden=screen!=='home';$('#hud').hidden=!show||!!page;paintRecordButton();
+  $('#home').hidden=screen!=='home';$('#hud').hidden=!show||!!page;
   const snowRun=avatarGear(prefs)==='run';
   $('[data-hold="jump"]').hidden=snowRun;
   $('[data-hold="boost"]').textContent=snowRun?t('加速跑','Sprint'):label('加速');
@@ -337,7 +332,7 @@ function hudVisible(show){
   if(screen!=='lift')$('#lift-summary').hidden=true;
   $('#hud').classList.toggle('has-lift-summary',screen==='lift'&&!$('#lift-summary').hidden);
   if(atFoot)paintBaseSummary(world.sim);
-  paintDirectionPad();paintCameraTray();$('#near-lift').hidden=true;
+  paintDirectionPad();$('#near-lift').hidden=true;
   if(watching()){
     const side=world.station.side,lodge=label(side==='wanlong'?'山顶木屋':'金花阁');
     const look=$('#look-choices');look.hidden=screen!=='summit';
@@ -422,7 +417,7 @@ async function begin(id,flat=false,atHead=false){
       }
     }
     discardMap();page='';$('#overlay').hidden=true;routeId=route.id;
-    recorded=false;screen=atHead?'trailhead':'summit';summitChoice='';tray=false;clearInputs();
+    recorded=false;screen=atHead?'trailhead':'summit';summitChoice='';clearInputs();
     if(atHead)world.trailhead(namedTrailhead(route,data));else world.stage(route);
     hudVisible(true);paintHUD();world.graphics();refreshMusic();
     if(restoreRequested||document.hidden)openPanel('view');
@@ -435,12 +430,12 @@ function goToMapTrailhead(route){
     return begin(route.id,false,true);
   }
   if(!world)return;
-  closePanel();routeId=route.id;screen='trailhead';summitChoice='';tray=false;recorded=false;
+  closePanel();routeId=route.id;screen='trailhead';summitChoice='';recorded=false;
   clearInputs();world.trailhead(namedTrailhead(route,data));hudVisible(true);paintHUD();refreshMusic();
 }
 function launch(route){
   discardMap();page='';$('#overlay').hidden=true;routeId=route.id;
-  recorded=false;screen='run';tray=false;clearInputs();tilt.calibrate();world.start(route);hudVisible(true);paintHUD();refreshMusic();
+  recorded=false;screen='run';clearInputs();tilt.calibrate();world.start(route);hudVisible(true);paintHUD();refreshMusic();
 }
 function pushOff(direction,preferred=screen==='summit'?summitChoice||undefined:undefined,heading){
   if(!watching()||page||busy||!world)return false;
@@ -449,12 +444,12 @@ function pushOff(direction,preferred=screen==='summit'?summitChoice||undefined:u
   const turn=acrossGenting?(direction==='left'?-Math.PI/2:Math.PI/2):(departureTurn[direction]??0);
   const route=world.pushOff(turn,preferred,heading);
   if(!route)return false;
-  recorded=false;screen='run';tray=false;routeId=route.id;
+  recorded=false;screen='run';routeId=route.id;
   tilt.calibrate();hudVisible(true);paintHUD();refreshMusic();return true;
 }
 function continueDescent(line,heading,backward){
   if(screen!=='base'||page||!world||world.beforeDeparture(()=>continueDescent(line,heading,backward))||!world.continueAtBase(line,heading))return false;
-  screen='run';tray=recorded=false;routeId=world.sim.route.id;
+  screen='run';recorded=false;routeId=world.sim.route.id;
   // Calibration updates the input state before this press has been registered.
   clearInputs();tilt.calibrate();backDepart=backward;
   hudVisible(true);paintHUD();refreshMusic();return true;
@@ -482,7 +477,7 @@ function beginDirection(direction){
 }
 function home(){
   checkpoint();
-  recording?.stop();clearInputs();world?.stop();screen='home';page='';discardMap();$('#overlay').hidden=true;
+  clearInputs();world?.stop();screen='home';page='';discardMap();$('#overlay').hidden=true;
   if(!data?.allRoutes.some(r=>r.id===routeId&&r.resort===prefs.resort))routeId=prefs.resort+'-classic';
   homeChoices();hudVisible(false);sound.update(0,0);refreshMusic();
 }
@@ -527,7 +522,7 @@ function worldEvent(type,arg){
     if(screen==='run'&&arg.route?.id!==routeId)routeId=arg.route.id;
     paintHUD();sound.update(screen==='lift'?3:arg.speed,(arg.skid||0)*.65+(arg.brake||0)*.6,document.hidden);refreshMusic();}
   if(type==='finish'&&!recorded){
-    recorded=true;screen='base';tray=false;saveDescent(arg);
+    recorded=true;screen='base';saveDescent(arg);
     rankings.sync(activityTotals(activity,pisteProgress.publicPistes));
     gameVibration('heavy');scheduleCloud(3000);clearInputs();hudVisible(true);paintHUD();refreshMusic();
   }
@@ -661,14 +656,13 @@ function paintHUD(){
 function nav(k,txt,cls=''){return '<button data-act="'+k+'" class="'+cls+'" aria-current="'+(page===k)+'">'+txt+'</button>';}
 function navMarkup(){
   const item=(k,name,c)=>nav(k,label(name),c);
-  if(screen==='home')return '<span class="nav-label">'+t('红花梁 · 山顶','HONGHUALIANG')+'</span>'+button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('companion','伴滑')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+(lastPhoto||clip||read(videoKey,[]).length?button('share',t('分享雪场','Share the mountain'),'nav-small'):'')+nav('sources',t('地形资料','Terrain data'),'nav-small');
+  if(screen==='home')return '<span class="nav-label">'+t('红花梁 · 山顶','HONGHUALIANG')+'</span>'+button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('companion','伴滑')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+nav('sources',t('地形资料','Terrain data'),'nav-small');
   const resume=screen==='base'?t('回到山脚','Back to the base'):screen==='trailhead'?t('回到起点','Back to trailhead'):screen==='summit'?t('回到山顶','Back to summit'):screen==='station'?t('回到站台','Back to station'):screen==='lift'?t('继续乘坐','Continue ride'):t('继续滑','Resume descent');
   const results=screen==='base'?nav('finish',t('本趟成绩','Run stats')):'';
-  return '<span class="nav-label">'+t('PAUSED · 暂停','PAUSED')+'</span>'+button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+item('companion','伴滑')+nav('records',rankings.title())+button('share',t('分享雪场','Share the mountain'),'nav-small')+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
+  return '<span class="nav-label">'+t('PAUSED · 暂停','PAUSED')+'</span>'+button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+item('companion','伴滑')+nav('records',rankings.title())+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
 }
 function openPanel(k){
   checkpoint();
-  recording?.stop();
   if(k==='view'&&world?.flat)k='help';
   if(['map','records'].includes(k)&&!data){ensureData().then(()=>openPanel(k)).catch(()=>openPanel('error'));return;}
   const previousPage=page;if(!previousPage)focusBack=document.activeElement;discardMap();
@@ -745,7 +739,7 @@ function renderPanel(keep=false){
     const s=world.sim,r=s.route;
     const lift=data.lifts.find(l=>l.id===r.finishLiftId);
     const place=r.finishKind==='training-runout'?t('训练场减速区','Training runout'):lift?label(lift.name)+t('下站',' base station'):r.destination==='wanlong'?label('万龙雪具大厅')+' · '+label('龙宫酒店'):label('云顶滑雪大厅')+' · '+label('云顶大酒店');
-    p.innerHTML=heading('ARRIVAL',r.finishKind==='training-runout'?'终点':'山脚',t('抵达','Arrived at ')+resort(r.destination))+'<p class="finish-summary">'+label(r.name)+'</p><p class="credit-text">'+place+'</p><div class="metrics">'+[[t('滑行距离','Distance'),km(s.travel)],[t('本次用时','Time'),formatTime(s.elapsed)],[t('最高时速','Top speed'),Math.round(s.maxSpeed*3.6)+' km/h']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><div class="finish-actions">'+button('lift',glyph('lift',20)+t('乘索道上山','Ride lift up'),'launch')+button('restart',t('再滑一次','Another descent'),'quiet-button')+button('records',rankings.title(),'quiet-button')+button('share',t('分享雪场','Share the mountain'),'quiet-button')+'</div>';
+    p.innerHTML=heading('ARRIVAL',r.finishKind==='training-runout'?'终点':'山脚',t('抵达','Arrived at ')+resort(r.destination))+'<p class="finish-summary">'+label(r.name)+'</p><p class="credit-text">'+place+'</p><div class="metrics">'+[[t('滑行距离','Distance'),km(s.travel)],[t('本次用时','Time'),formatTime(s.elapsed)],[t('最高时速','Top speed'),Math.round(s.maxSpeed*3.6)+' km/h']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><div class="finish-actions">'+button('lift',glyph('lift',20)+t('乘索道上山','Ride lift up'),'launch')+button('restart',t('再滑一次','Another descent'),'quiet-button')+button('records',rankings.title(),'quiet-button')+'</div>';
   }else if(page==='sources')p.innerHTML=heading('TERRAIN','资料',t('地形与影像','Terrain and imagery'))+sourceText();
   else{
     const lost=page==='lost',light=lost&&isMiniTool;
@@ -958,193 +952,6 @@ async function syncCloud(interactive){
 }
 let cloudWriteUncertain=false;
 
-const videoDialog=()=>$('#video-dialog');
-const videoCanvas=()=>$(world?.flat?'#flat-view':'#gl');
-let lastPhoto,pendingCapture,saveNoticeTimer,systemSave=false;
-const photos=createPhotoEditor(()=>{if(!page)world?.pause(false);},()=>{
-  if(!world||!inWorld())return null;
-  lastPhoto=capturePhoto(world.photoFrame());return lastPhoto.canvas;
-});
-function openPhotos(){
-  if(!lastPhoto&&!inWorld())return showVideo(clip||read(videoKey,[])[0]);
-  if(!videoDialog().hidden)closeVideo();
-  try{
-    clearInputs();photos.open(lastPhoto?.canvas||world.photoFrame(),inWorld());world?.pause(true);
-  }catch{announce(t('无法读取雪场画面','This view could not be captured.'));}
-}
-function offerSave(item,text){
-  if(item.canvas?item!==lastPhoto:item!==clip)return;
-  pendingCapture=item;
-  const panel=$('#capture-save'),button=panel.querySelector('button');
-  panel.querySelector('span').textContent=text;button.textContent=t('保存','Save');button.disabled=false;panel.hidden=false;
-  clearTimeout(saveNoticeTimer);
-  saveNoticeTimer=setTimeout(()=>{if(pendingCapture===item){pendingCapture=null;panel.hidden=true;}},9000);
-}
-function clearSave(item){
-  if(pendingCapture===item){pendingCapture=null;$('#capture-save').hidden=true;clearTimeout(saveNoticeTimer);}
-}
-function saveImagePreview(item){
-  const panel=$('#save-image-preview');
-  panel.querySelector('img').src=item.url;
-  $('#save-image-hint').textContent=t('长按图片保存到相册','Press and hold the image to save.');
-  panel.hidden=false;panel.querySelector('button').focus();
-}
-function closeImagePreview(){
-  const panel=$('#save-image-preview');panel.hidden=true;panel.querySelector('img').removeAttribute('src');
-  $('#tray-photo').focus({preventScroll:true});
-}
-async function exportCapture(item,manual=false,downloadOnly=false){
-  if(!item||item.exporting)return item?.exporting;
-  const photo=!!item.canvas,apple=iphoneVideo();
-  if(!manual&&apple){offerSave(item,photo?t('照片已拍好','Photo ready'):t('录像已完成','Clip ready'));return;}
-  const exporting=(async()=>{
-    try{
-      if(photo&&isMiniTool&&!photoActions().save){if(manual)saveImagePreview(item);else offerSave(item,t('照片已拍好','Photo ready'));return;}
-      if(!photo&&isMiniTool&&!videoSaveAvailable()){
-        clearSave(item);announce(t('录像已保留在「分享雪场」，此客户端无法存入本机','Clip available in Share the mountain for this session.'));return;
-      }else if(manual&&apple&&!downloadOnly&&(photo?photoActions(item.file).share:canShareVideo(item.file))){
-        systemSave=true;await shareVideoFile(item.file);
-      }else if(photo&&apple&&!downloadOnly){saveImagePreview(item);}
-      else if(photo){await savePhoto(item.url,null,item.name);}
-      else if(!item.path){item.path=await saveGameVideo(item.blob,item.name);}
-      if(!photo&&isMiniTool&&item.path&&!read(videoKey,[]).some(e=>e.path===item.path)){
-        store(videoKey,[{name:item.name,path:item.path,when:new Date().toISOString()},...read(videoKey,[])]);
-      }
-      clearSave(item);
-      if(manual&&apple&&!photo&&!canShareVideo(item.file))announce(mobileVideoInstructions());
-      else if(!manual||!(apple&&!downloadOnly))announce(isMiniTool?(photo?t('照片已存入相册','Saved to Photos'):t('录像已存入小工具','Clip saved in this mini-tool')):t('已发起下载','Download started'));
-    }catch(error){
-      if(manual&&photo&&error?.name!=='AbortError'){clearSave(item);saveImagePreview(item);}
-      else if(!manual||error?.name==='AbortError')offerSave(item,photo?t('照片待保存','Photo ready'):t('录像待保存','Clip ready'));
-      else offerSave(item,t('保存未完成，可重试','Could not save. Try again.'));
-    }finally{systemSave=false;}
-  })();
-  item.exporting=exporting;
-  try{return await exporting;}finally{delete item.exporting;}
-}
-function takePhoto(){
-  if(!inWorld()||!world||page)return;
-  try{
-    lastPhoto=capturePhoto(world.photoFrame());
-    tray=false;paintCameraTray();exportCapture(lastPhoto);
-  }catch{announce(t('无法拍摄当前画面，请重试','Could not capture the view. Try again.'));}
-}
-const recordable=()=>inWorld()&&canRecordGame(videoCanvas());
-function paintCameraTray(){
-  const holder=screen==='base'?$('#base-media'):watching()||screen==='lift'?$('#station-media'):$('.ride-actions');
-  const tools=$('.camera-tray');
-  if(tools.parentElement!==holder)holder.prepend(tools);
-  $('#tray-tools').hidden=!tray;
-  $('#tray-tools [data-act="view"]').hidden=screen==='base';
-  const toggle=$('#tray-toggle'),name=screen==='base'?t('拍照与录像','Photo and video'):t('机位、拍照和录像','Camera, photo and video');
-  toggle.setAttribute('aria-expanded',String(tray));toggle.setAttribute('aria-label',name);toggle.title=name;
-  paintRecordButton();
-}
-
-function paintRecordButton(){
-  const status=$('#game-record'),control=$('#tray-record');
-  const seconds=recording?Math.min(GAME_CLIP_SECONDS,Math.floor((performance.now()-recordStart)/1000)):0;
-  status.hidden=!recording;
-  control.hidden=!recordable();
-  const label=recording?t('停止录像','Stop recording'):t('开始录像','Start recording');
-  for(const item of [status,control]){
-    item.setAttribute('aria-pressed',String(!!recording));
-    item.ariaLabel=label;item.title=label;
-  }
-  status.querySelector('span').textContent=t('停止','Stop')+' 0:'+String(seconds).padStart(2,'0');
-  control.querySelector('span').textContent=recording?t('停止','Stop'):t('录像','REC');
-}
-const iphoneVideo=()=>!isMiniTool&&appleMobile();
-const embeddedAppleVideo=()=>iphoneVideo()&&/wxwork|micromessenger/i.test(navigator.userAgent);
-function mobileVideoInstructions(){
-  return embeddedAppleVideo()
-    ?t('若企业微信无法下载到「文件」，请从右上角「⋯」在 Safari 中打开游戏，再录制并选择「存储视频」。','If this app cannot download the video to Files, open the game in Safari from the ⋯ menu, then record and choose Save Video.')
-    :t('可以先下载到「文件」，再打开视频，点分享 →「存储视频」。','Download to Files, then open the video and choose Share → Save Video.');
-}
-function startVideo(){
-  if(page)closePanel();
-  if(!recordable()||recording)return;
-  recordStart=performance.now();
-  activateAudio();
-  let audio;
-  try{audio=captureGameAudio(sound.ctx,[prefs.music&&prefs.volume>0&&music.gain,prefs.sound&&sound.master]);}catch{}
-  try{
-    recording=recordGame(videoCanvas(),result=>{
-      clearInterval(clockTimer);recording=null;
-      if(result){
-        if(clip&&viewedClip!==clip)URL.revokeObjectURL(clip.url);
-        const timestamp=new Date().toISOString().replace(/[^0-9]/g,'');
-        const name='chongli-'+timestamp+'.'+result.extension;
-        const file=typeof File==='function'?new File([result.blob],name,{type:result.blob.type}):null;
-        clip={...result,url:URL.createObjectURL(result.blob),name,file};
-        exportCapture(clip);
-        if(!videoDialog().hidden)showVideo(clip);
-      }else announce(t('未录到画面，请重试','No video captured. Try again.'));
-      paintRecordButton();if(page)renderPanel(true);
-    },{audio,mobile:iphoneVideo()||/Android|Mobile/i.test(navigator.userAgent),miniTool:isMiniTool,unlockCanvas:world.lockVideoCanvas()});
-    tray=false;paintCameraTray();clockTimer=setInterval(paintRecordButton,250);
-  }catch{
-    announce(t('当前设备无法录制游戏画面','Game recording is unavailable on this device'));
-  }
-}
-function showVideo(item=clip){
-  if(photos.visible)photos.close();
-  const dialog=videoDialog(),player=dialog.querySelector('video');
-  if(dialog.hidden){clipFocus=document.activeElement;clearInputs();world?.pause(true);}
-  if(viewedClip?.url&&viewedClip!==item&&viewedClip!==clip)URL.revokeObjectURL(viewedClip.url);
-  viewedClip=item;
-  const url=item?.url||item?.path;
-  $('#video-title').textContent=t('分享雪场','Share the mountain');
-  const photoTab=$('[data-act="share-photos"]');
-  photoTab.textContent=t('雪场照片','Photo');photoTab.hidden=!lastPhoto&&!inWorld();
-  dialog.querySelector('.share-media-nav strong').textContent=t('滑行录像','Video');
-  $('#video-notice').textContent=url?'':t('录完的片段会出现在这里。','Your recorded clips appear here.');
-  player.hidden=!url;
-  if(url&&player.getAttribute('src')!==url)player.src=url;
-  const library=$('#video-library');library.replaceChildren();
-  const entries=isMiniTool?read(videoKey,[]):[];
-  for(const entry of entries){
-    const button=document.createElement('button');button.className='glass-button';
-    button.textContent=new Date(entry.when).toLocaleString(prefs.language==='en'?'en-GB':'zh-CN');
-    button.onclick=()=>showVideo(entry.path===clip?.path?clip:entry);library.appendChild(button);
-  }
-  if(clip&&item!==clip){
-    const button=document.createElement('button');button.className='glass-button';button.textContent=t('刚录好的片段','Latest clip');
-    button.onclick=()=>showVideo(clip);library.prepend(button);
-  }
-  library.hidden=!library.childElementCount;
-  const save=$('[data-act="save-video"]'),publish=$('[data-act="share-video"]'),download=$('[data-act="download-video"]');
-  const appleShare=iphoneVideo()&&canShareVideo(item?.file);
-  save.hidden=!item?.blob||!!item.path||(!videoSaveAvailable()&&isMiniTool);
-  save.textContent=appleShare?t('存入相册','Save to Photos'):isMiniTool?t('保存到小工具','Save to mini-tool'):t('保存视频','Save video');
-  publish.hidden=!canPublishVideo(item);
-  publish.textContent=isMiniTool?t('发视频笔记','Post video'):t('分享录像','Share video');
-  download.hidden=!appleShare;download.textContent=t('下载到文件','Download to Files');
-  if(url&&publish.hidden)$('#video-notice').textContent=t('可保存视频后，在常用应用中分享。','Save this video to share it in another app.');
-  if(item&&iphoneVideo()&&!appleShare)$('#video-notice').textContent=mobileVideoInstructions();
-  const again=$('[data-act="new-video"]');again.hidden=!recordable();again.textContent=t('录新片段','Record another');
-  $('[data-act="close-video"]').textContent=t('返回','Back');dialog.hidden=false;
-  $('[data-act="close-video"]').focus({preventScroll:true});
-}
-function closeVideo(){
-  const dialog=videoDialog(),player=dialog.querySelector('video');
-  dialog.hidden=true;player.pause();player.removeAttribute('src');player.load();
-  if(viewedClip?.url&&viewedClip!==clip)URL.revokeObjectURL(viewedClip.url);
-  viewedClip=null;if(!page)world?.pause(false);
-  if(clipFocus?.offsetWidth)clipFocus.focus({preventScroll:true});
-}
-async function shareRecording(){
-  const item=viewedClip,control=$('[data-act="share-video"]');
-  if(!item||control.disabled)return;
-  control.disabled=true;
-  try{
-    if(isMiniTool&&!item.path&&videoSaveAvailable())await exportCapture(item,true);
-    await publishVideo(item);
-  }catch(error){
-    if(error?.name!=='AbortError')$('#video-notice').textContent=t('分享未完成，可重新分享或保存视频。','Could not share. Try again or save the video.');
-  }finally{control.disabled=false;}
-}
-
 function action(a){
   if(a==='start'||a==='retry')return begin();
   if(a==='flat-mode'&&isMiniTool)return begin(world?.sim.route?.id,true);
@@ -1161,7 +968,6 @@ function action(a){
   if(a==='calibrate'){tilt.calibrate();announce(t('保持当前握姿，正中位置已重设','Hold your phone steady. Centre position reset.'));return;}
   if(a==='close-panel')return closePanel();
   if(a==='pause')return openPanel('view');
-  if(a==='tray'){tray=!tray;paintCameraTray();return;}
   if(a==='pov'){switchCamera(prefs.view==='first'?prefs.outsideView:'first');return;}
   if(a==='center-look'){world?.centerLook();if(watching())hudVisible(true);paintHUD();return;}
   if(a==='view'&&inWorld()&&!page){const vs=availableViews().map(([k])=>k);switchCamera(vs[(vs.indexOf(prefs.view)+1)%vs.length]);announce(label(viewNames[prefs.view])+t('视角',' camera'));return;}
@@ -1174,7 +980,7 @@ function action(a){
   if(a==='restart'){
     checkpoint();
     if(!world?.sim.route||watching()||screen==='lift')return begin(world?.sim.route.id||routeId);
-    const route=data.allRoutes.find(r=>r.id===(world.sim.continuedFrom?.id||world.sim.route.id))||world.sim.route;discardMap();page='';$('#overlay').hidden=true;screen='trailhead';tray=false;recorded=false;
+    const route=data.allRoutes.find(r=>r.id===(world.sim.continuedFrom?.id||world.sim.route.id))||world.sim.route;discardMap();page='';$('#overlay').hidden=true;screen='trailhead';recorded=false;
     clearInputs();world.trailhead(route);hudVisible(true);paintHUD();refreshMusic();return;
   }
   if(a==='launch-trail'&&screen==='trailhead')return launch(world.sim.route);
@@ -1203,20 +1009,6 @@ function action(a){
     reportDiscoveries(world.sim);showLiftSummary(world.sim);screen='lift';page='';clearInputs();$('#overlay').hidden=true;world.pause(false);hudVisible(true);paintHUD();refreshMusic();return;
   }
   if(a==='skip-lift')return world?.leaveRide();
-  if(a==='photo')return takePhoto();
-  if(a==='share'||a==='share-photos')return openPhotos();
-  if(a==='share-videos')return showVideo(clip||read(videoKey,[])[0]);
-  if(a==='share-video')return shareRecording();
-  if(a==='save-capture')return exportCapture(pendingCapture,true);
-  if(a==='close-save-preview')return closeImagePreview();
-  if(a==='record'){
-    if(recording){recording.stop();return;}
-    return startVideo();
-  }
-  if(a==='new-video'){closeVideo();if(page)closePanel();return startVideo();}
-  if(a==='close-video')return closeVideo();
-  if(a==='save-video')return exportCapture(viewedClip,true);
-  if(a==='download-video')return exportCapture(viewedClip,true,true);
 }
 document.addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b||busy||booting||b.disabled)return;
@@ -1240,19 +1032,6 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('keydown',e=>{
   if(booting||busy||e.altKey||e.ctrlKey||e.metaKey)return;
-  if(!$('#save-image-preview').hidden){if(e.code==='Escape'){e.preventDefault();closeImagePreview();}return;}
-  if(photos.visible){photos.key(e);return;}
-  if(!videoDialog().hidden){
-    if(e.code==='Escape'){e.preventDefault();closeVideo();}
-    if(e.code==='Tab'){
-      const focusable=$$('#video-dialog button, #video-dialog video').filter(b=>b.offsetWidth>0&&!b.disabled);
-      const first=focusable[0],last=focusable.at(-1);
-      if(first&&((e.shiftKey&&document.activeElement===first)||(!e.shiftKey&&document.activeElement===last))){
-        e.preventDefault();(e.shiftKey?last:first).focus();
-      }
-    }
-    return;
-  }
   if(e.code==='Tab'&&page){
     const all=$$('#overlay button, #overlay a, #overlay input, #overlay summary').filter(b=>b.offsetWidth>0&&!b.disabled);
     if(all.length&&((e.shiftKey&&document.activeElement===all[0])||(!e.shiftKey&&document.activeElement===all.at(-1)))){e.preventDefault();all[e.shiftKey?all.length-1:0].focus();}return;
@@ -1260,8 +1039,6 @@ document.addEventListener('keydown',e=>{
   if(e.code==='Escape'){if(e.repeat)return;if(page)closePanel();else if(inWorld())openPanel('view');return;}
   if(e.code==='KeyM'){if(e.repeat)return;if(page==='map')closePanel();else openPanel('map');return;}
   if(page)return;
-  if(e.code==='KeyP'){if(!e.repeat)action('photo');return;}
-  if(e.code==='KeyB'){if(!e.repeat)action('record');return;}
   if(!inWorld())return;
   if(e.code==='KeyR'||e.code==='KeyV'||e.code==='KeyC'){
     if(!e.repeat){
@@ -1285,16 +1062,13 @@ document.addEventListener('keydown',e=>{
   keys.add(e.code);updateInputs();
 });
 document.addEventListener('keyup',e=>{const was=keys.delete(e.code);if(was&&e.code==='Space'&&screen==='run'&&!page&&!holds.has('jump'))world.sim.releaseJump();updateInputs();});
-$('#video-dialog video').addEventListener('error',()=>{
-  if(!videoDialog().hidden)$('#video-notice').textContent=t('当前设备无法预览这段视频。','This device cannot preview this video.');
-});
 window.addEventListener('pagehide',checkpoint);
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){checkpoint();clearInputs();if(inWorld()&&!page&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');if(busy)restoreRequested=true;sound.update(0,0,true);}
+  if(document.hidden){checkpoint();clearInputs();if(inWorld()&&!page)openPanel('view');if(busy)restoreRequested=true;sound.update(0,0,true);}
   else if(screen==='home')sound.update(0,0);
   refreshMusic();
 });
-window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!busy&&videoDialog().hidden&&!photos.visible&&!systemSave)openPanel('view');});
+window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!busy)openPanel('view');});
 for(const b of $$('.dir-key')){
   b.addEventListener('pointerdown',e=>{
     const atBase=screen==='base',way=b.dataset.drive;
@@ -1323,7 +1097,7 @@ for(const b of $$('[data-hold]')){
 }
 function touchPair(){const [a,b]=[...touches.values()];return a&&b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)}:null;}
 function touchStart(e){
-  if(page||!videoDialog().hidden||!inWorld()||(e.button!==0&&e.button!==2))return;
+  if(page||!inWorld()||(e.button!==0&&e.button!==2))return;
   const pad=e.currentTarget.id==='steering',mouse=e.pointerType==='mouse';
   const app=isMiniTool?$('#app'):null,sideways=sidewaysTool();
   const [x,y]=pointerPoint(e,app,sideways);
@@ -1381,7 +1155,7 @@ function finishBoot(){
   }).catch(()=>{});
   if(document.documentElement.dataset.startPanel==='map')openPanel('map');
 }
-const platformReady=initializePlatform([prefKey,recordKey,pisteKey,videoKey,activityKey,deviceKey,rankSubmissionKey],stage=>{
+const platformReady=initializePlatform([prefKey,recordKey,pisteKey,activityKey,deviceKey,rankSubmissionKey],stage=>{
   announce(stage==='read'?t('无法读取存档，本次仍可滑行','Saved data unavailable. You can still ski.'):
     t('未能确认保存，重新打开后可能丢失本次改动。','Save could not be confirmed. Changes may be lost after reopening.'));
 });

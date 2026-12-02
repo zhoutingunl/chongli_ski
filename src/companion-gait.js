@@ -18,7 +18,7 @@ const trot=[0,.5,.5,0];
 // the torso. Shiba keeps more overlap and a shorter aerial phase.
 const canter={bengal:[0,.10,.53,-.35],shiba:[0,.12,.43,-.438]};
 export const strideStyle=(speed,id)=>id==='bengal'?smooth(speed,2.65,4.55):smooth(speed,3.10,5.18);
-export function gaitCadence(speed){return 1.30+1.50*smooth(speed,.6,7.6);}
+export function gaitCadence(speed){return 1.30+1.50*smooth(speed,.6,7.6)+.78*smooth(speed,7.9,12.5);}
 
 export function sampleGait(phase,speed,height,amount,out,leg=0,id='bengal'){
   const cat=id==='bengal',fast=strideStyle(speed,id),front=leg<2;

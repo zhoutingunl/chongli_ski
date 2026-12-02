@@ -202,7 +202,7 @@ test('自动蹬坡越过坡顶后收完最后的蹬步，平坡下坡、手动�
 test('猫狗伴跑在自动滑行中按各自步速封顶，并提高接雪压力',()=>{
   for(const gear of ['ski','board']){
     const speeds=[];
-    for(const [id,limit] of [['bengal',22],['husky',25],['shiba',27],['collie',32]]){
+    for(const [id,limit] of [['bengal',22],['husky',45],['shiba',45],['collie',45]]){
       const run=startRun({grade:.62,assist:true,gear});
       run.opts.variedMoves=false;
       run.setCompanion(id);

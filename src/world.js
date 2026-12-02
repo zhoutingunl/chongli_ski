@@ -134,7 +134,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   const descentFrames=new DescentFrames(sim);
   const yawQ=new THREE.Quaternion(),tiltQ=new THREE.Quaternion(),surfNorm=new THREE.Vector3(),want=new THREE.Vector3(),look=new THREE.Vector3(),target=new THREE.Vector3();
   let active=false,paused=false,ride=null,clock=0,prev=0,lastUI=0,treesLag=1,camHeading=0,snap=true,frame=0,graphicsScale=1;
-  let station=null,baseTurn=null,videoCanvasLocked=false;
+  let station=null,baseTurn=null;
   let conditions,climateAge=1;
   const bodyOrigin=new THREE.Vector3(),lastRiderOrigin=new THREE.Vector3(),lastOrigin=new THREE.Vector3(),bodyStep=new THREE.Vector3();
   const trackingOrigin=new THREE.Vector3();
@@ -178,7 +178,6 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   }
   const host=el.parentElement;
   function resize(){
-    if(videoCanvasLocked)return;
     const width=host.clientWidth||innerWidth,height=host.clientHeight||innerHeight;
     const maxDpr=opts.quality==='lite'?1:opts.quality==='high'?1.8:1.4;
     const pixelLimit=isMiniTool?Math.sqrt(2000000/(width*height)):Infinity;
@@ -655,7 +654,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     renderFrame();
     if(shaderFailure){active=false;onEvent('lost');return;}
     if(now-lastUI>95){onEvent('hud',sim);lastUI=now;}
-    if(!videoCanvasLocked&&!paused&&raw>0&&opts.quality==='auto'){
+    if(!paused&&raw>0&&opts.quality==='auto'){
       adaptiveTime+=raw;adaptiveFrames++;
       if(adaptiveFrames>=55){
         const slow=adaptiveTime/adaptiveFrames>.045;
@@ -673,12 +672,6 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
   return {
     sim,input,start,stage,trailhead,pushOff,beginRide,leaveRide,
     beforeDeparture:ready=>helmet.beforeDeparture(ready),
-    photoFrame(){renderFrame();return el;},
-    lockVideoCanvas(){
-      videoCanvasLocked=true;adaptiveTime=adaptiveFrames=0;kick();
-      el.classList.add('video-frame-locked');
-      return ()=>{videoCanvasLocked=false;el.classList.remove('video-frame-locked');resize();};
-    },
     lookAroundStation(view){
       if(!station)return;
       station.view=view;const side=station.side;
