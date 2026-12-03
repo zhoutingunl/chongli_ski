@@ -3,7 +3,7 @@ import {collisionPose} from './piste-traffic.js';
 import {skiLoad,biteDepth,surfaceNormal,newSkiContact,edgeFraction} from './edge-contact.js';
 import {outfitFor} from './wardrobe.js';
 import {followSkiTerrain, followTurn, seatSki} from './ski-kinematics.js';
-import {powderGlide,renderedSnowSink} from './snow-terrain.js';
+import {powderGlide,powderSupport,renderedSnowSink} from './snow-terrain.js';
 
 const TAU = Math.PI * 2;
 const clamp = THREE.MathUtils.clamp;
@@ -1064,12 +1064,20 @@ function snowUnder(snow, x, z) {
   return clamp((y-snow.ground-snow.across*x-snow.back*z)*snow.vertical/snow.scale, -.08, .08);
 }
 
+function powderRocker(z,board,bindingZ) {
+  // Snowboards have a longer stiff section between and just beyond the
+  // bindings. A ski flexes from nearer its single binding.
+  const start=board?Math.max(.40,bindingZ+.106):.27;
+  return THREE.MathUtils.smoothstep(Math.abs(z),start,z<0?(board?.8:.96):(board?.785:.793));
+}
+
 function flexibleDeck(node, board, widthRatio = 1, stanceRatio = 1, lengthRatio = 1) {
   const skins = node.children.filter(m => m.isMesh);
   const bindingZ = .275 * stanceRatio / lengthRatio;
   for (const skin of skins) {
     const geometry = skin.geometry, a = geometry.attributes.position;
     const nose = new Float32Array(a.count*3), tail = new Float32Array(a.count*3);
+    const shovel = new Float32Array(a.count*3), heel = new Float32Array(a.count*3);
     const twist = board ? new Float32Array(a.count*3) : null;
     for (let i = 0; i < a.count; i++) {
       const z = a.getZ(i);
@@ -1078,19 +1086,23 @@ function flexibleDeck(node, board, widthRatio = 1, stanceRatio = 1, lengthRatio 
       const after = THREE.MathUtils.smoothstep(z,.18,.73);
       nose[i*3+1] = -.021*before + .008*after;
       tail[i*3+1] = -.016*after + .012*before;
+      (z<0?shovel:heel)[i*3+1]=powderRocker(z,board,bindingZ);
     }
     geometry.morphTargetsRelative = true;
     geometry.morphAttributes.position = [
-      new THREE.BufferAttribute(nose,3),new THREE.BufferAttribute(tail,3)
+      new THREE.BufferAttribute(nose,3),new THREE.BufferAttribute(tail,3),
+      new THREE.BufferAttribute(shovel,3),new THREE.BufferAttribute(heel,3)
     ];
     if (twist) geometry.morphAttributes.position.push(new THREE.BufferAttribute(twist,3));
     skin.updateMorphTargets();
   }
-  return (front,back,twist = 0) => {
+  return (front,back,twist,shovel,heel) => {
     for (const skin of skins) {
       skin.morphTargetInfluences[0] = front;
       skin.morphTargetInfluences[1] = back;
-      if (board) skin.morphTargetInfluences[2] = Math.sin(twist);
+      skin.morphTargetInfluences[2] = shovel;
+      skin.morphTargetInfluences[3] = heel;
+      if (board) skin.morphTargetInfluences[4] = Math.sin(twist);
     }
   };
 }
@@ -1191,7 +1203,7 @@ export function createRider(options = {}) {
   const arm1 = junior ? .251 : female ? .265 : .28, arm2 = junior ? .230 : female ? .244 : .254;
   const width = junior ? .169 : female ? .178 : .192, hipWidth = junior ? .094 : female ? .098 : .104;
   const seatPose = fitSeat(pelvis,hipWidth);
-  const baseSections = new Map();
+  const baseSections = new Map(), rockerPose = new Map();
   function plankModel(name,side) {
     let profile;
     const node=makePart(rig,name,b=>{profile=makeDeck(b,m,palette,board,side,junior);});
@@ -1203,9 +1215,11 @@ export function createRider(options = {}) {
       const tail=THREE.MathUtils.smoothstep(z,.18,.73),bindingZ=.275*stance/deckLength;
       return {z:z*deckLength,half:width*.5*deckWidth,base:top-(board ? .0105 : .013),
         frontFlex:-.021*nose+.008*tail,rearFlex:-.016*tail+.012*nose,
+        rocker:powderRocker(z,board,bindingZ),
         twist:board ? 1-2*THREE.MathUtils.smoothstep(z,-bindingZ,bindingZ) : 0};
     });
     baseSections.set(node,sections);
+    rockerPose.set(node,[0,0]);
     return node;
   }
   const skiFeet=board?[]:[newSkiContact(-1),newSkiContact(1)];
@@ -1268,7 +1282,7 @@ export function createRider(options = {}) {
   // The flexed running edges are sampled after each deck is rolled and
   // yawed. Correct for ride height before computing the two leg poses.
   const basePoint=v3();
-  let groundMatrix=null, risePerUnit=size, snowSink=0;
+  let groundMatrix=null, risePerUnit=size, snowSink=0, powderHeight;
   function runningClearance(plank,front,rear,twist) {
     let closest=Infinity;
     const torsion=Math.sin(twist);
@@ -1282,13 +1296,58 @@ export function createRider(options = {}) {
           basePoint.applyMatrix4(groundMatrix);
           // The world has already lowered the rider by the compressed snow
           // depth. The contact target uses that same surface in world metres.
-          const surface=snow.map.height(basePoint.x,basePoint.z)-snowSink;
+          const surface=(powderHeight||snow.map.height)(basePoint.x,basePoint.z)-snowSink;
           gap=(basePoint.y-surface)/risePerUnit;
         } else gap=basePoint.y-snowUnder(snow,basePoint.x,basePoint.z);
         closest=Math.min(closest,gap);
       }
     }
     return closest;
+  }
+
+  function flexOnPowder(plank,flex,front,rear,twist,amount,load,release) {
+    const bend=rockerPose.get(plank);
+    if(amount&&groundMatrix){
+      const sections=baseSections.get(plank), torsion=Math.sin(twist);
+      const topOfSnow=powderHeight||snow.map.height;
+      const liftAxisY=basePoint.set(0,1,0).applyQuaternion(plank.quaternion).y;
+      const rise=Math.max(size*.30,risePerUnit*liftAxisY);
+      // Test a short, full-width portion of each end, not only the point
+      // of the shovel. The binding and running edge remain under load.
+      for(let end=0;end<2;end++){
+        const limit=board?(end?.092:.110):(end?.126:.148);
+        const target=amount*size*(.018+.010*load);
+        let wanted=amount*(board?.008:.013)*load;
+        for(let i=0;i<5;i++){
+          const section=sections[end?sections.length-1-i:i];
+          const y=section.base+front*section.frontFlex+rear*section.rearFlex;
+          for(let side=-.72;side<=.73;side+=1.44){
+            const x=section.half*side;
+            basePoint.set(x,y+x*section.twist*torsion,section.z).applyQuaternion(plank.quaternion)
+              .add(plank.position).applyMatrix4(groundMatrix);
+            const gap=basePoint.y-topOfSnow(basePoint.x,basePoint.z);
+            wanted=Math.max(wanted,(target-gap)/(rise*Math.max(.38,section.rocker)));
+          }
+        }
+        wanted=clamp(wanted,0,limit*amount);
+        bend[end]=wanted>bend[end]?wanted:mix(bend[end],wanted,release);
+      }
+    }else{
+      bend[0]=mix(bend[0],0,release);bend[1]=mix(bend[1],0,release);
+    }
+    flex(front,rear,twist,bend[0],bend[1]);
+  }
+
+  function settlePowderWaist(plank,front,rear,amount,load,lift) {
+    if(!amount||!groundMatrix)return;
+    const waist=baseSections.get(plank)[board?8:9];
+    const top=waist.base+(board?.0105:.013)+front*waist.frontFlex+rear*waist.rearFlex;
+    basePoint.set(0,top,waist.z).applyQuaternion(plank.quaternion).add(plank.position).applyMatrix4(groundMatrix);
+    const gap=basePoint.y-(powderHeight||snow.map.height)(basePoint.x,basePoint.z);
+    // A hard-snow contact can ride on the low edge. In powder, the
+    // pressure acts under the bindings as well, especially on a wide board.
+    const desired=(lift-.018-.013*load)*size;
+    plank.position.y-=amount*clamp((gap-desired)/risePerUnit,0,board?.102:.057);
   }
 
   function settleWorkingEdge(plank,mark,frontLoad,tailLoad,roll,lift,weight,pressure,softness){
@@ -1751,7 +1810,7 @@ export function createRider(options = {}) {
     }
   }
 
-  function update(state = {}, frameDt, clock, helmetProgress = 0) {
+  function update(state = {}, frameDt, clock, helmetProgress = 0, visibleSnowHeight) {
     if (disposed) return;
     const dt = clamp(frameDt ?? state.dt ?? 1/60, 0, .1);
     const time = clock ?? state.time ?? (posed.t + dt);
@@ -1790,6 +1849,8 @@ export function createRider(options = {}) {
     const swap = drive ? state.bankSwap || 0 : 0;
     readPiste(snow,state,speed,(drive || junior || !board) && !inFlight);
     groundMatrix=null;
+    const powder=powderSupport(state);
+    powderHeight=powder?visibleSnowHeight:undefined;
     for(const foot of skiFeet)foot.active=false;
     const onRelief=state.snowTerrain?.kind&&state.snowTerrain.kind!=='groomed';
     if ((!board || junior || onRelief) && snow.available) {
@@ -1910,9 +1971,10 @@ export function createRider(options = {}) {
       centrePitch = mix(centrePitch,Math.atan2(foreSnow-aftSnow,1.16*deckLength),ease(18));
       deck.rotation.set(boardPitch+centrePitch,gearYaw,roll,'YXZ');
       deck.position.set(0,.002+Math.abs(Math.sin(roll))*.116*deckWidth+boardLift+contactLift+centreRelief,0);
-      deckFlex(noseLoad,tailLoad,twist);
       if ((junior || groundMatrix) && !inFlight) deck.position.y+=.0015-runningClearance(deck,noseLoad,tailLoad,twist);
       else if(balanceMove>.001 && !inFlight)deck.position.y+=balanceMove*(.0015-runningClearance(deck,noseLoad,tailLoad,twist));
+      if(!inFlight)settlePowderWaist(deck,noseLoad,tailLoad,powder,pressure,contactLift);
+      flexOnPowder(deck,deckFlex,noseLoad,tailLoad,twist,inFlight?0:powder,clamp(pressure,0,1),ease(17));
     }
 
     for (const limb of limbs) {
@@ -1977,18 +2039,20 @@ export function createRider(options = {}) {
         plank.rotation.set(boardPitch+localPitch+air*s*.058+step*.024+.083*stepUp,yaw,roll,'YXZ');
         plank.position.set(lateral,.002+Math.abs(Math.sin(roll))*.047*deckWidth+boardLift+contactLift,advance);
         const frontLoad=clamp(noseLoad*(.85+outside*.34),0,1);
-        limb.flex(frontLoad,tailLoad);
+        const weight=skiLoad(s,edge,pressure);
         if (!inFlight) {
           const lift=Math.max(0,step)*.026+insideLoad*turnCycle.transfer*.014+.108*stepUp;
           const height=plank.position.y+.0015+lift-runningClearance(plank,frontLoad,tailLoad,0);
           plank.position.y=seatSki(limb,height,dt,snapPose||incomingAir>.005);
+          settlePowderWaist(plank,frontLoad,tailLoad,powder,weight,lift+contactLift);
           if(groundMatrix && drive && state.onTrail && !onRelief){
             const mark=skiFeet[s<0?0:1];
-            settleWorkingEdge(plank,mark,frontLoad,tailLoad,roll,lift,skiLoad(s,edge,pressure),pressure,state.snowSoftness||0);
+            settleWorkingEdge(plank,mark,frontLoad,tailLoad,roll,lift,weight,pressure,state.snowSoftness||0);
           }
         } else {
           limb.contactY=plank.position.y;
         }
+        flexOnPowder(plank,limb.flex,frontLoad,tailLoad,0,inFlight?0:powder,weight,ease(17));
       }
 
       const hit=state.traffic?.playerHit;
@@ -2253,7 +2317,7 @@ export function createRider(options = {}) {
     out.set(0, 0, 0);
     for (let i = 0; i < decks.length; i++) {
       const plank = decks[i], weights = noseWeights[i];
-      const height = (board ? .098 : .119) + .0017 - .021*weights[0] + .012*weights[1];
+      const height = (board ? .098 : .119) + .0017 - .021*weights[0] + .012*weights[1]+weights[2];
       nosePoint.set(0,height,(board ? -.80 : -.96)*deckLength);
       nosePoint.applyQuaternion(plank.quaternion).add(plank.position);
       out.add(nosePoint);

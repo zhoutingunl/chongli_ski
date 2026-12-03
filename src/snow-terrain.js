@@ -115,25 +115,29 @@ export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
   };
 }
 
-// The deep layer still supplies the snow-law drag. The moving deck rides
-// nearer the visible surface, leaving its waist loaded and the rocker free.
-export function powderGlide(state) {
+export function powderSupport(state) {
   const snow=state.snowTerrain;
   return state.mode==='run'&&snow?.kind==='powder' ?
-    smooth(1.35,5.30,state.speed||0)*smooth(.045,.13,snow.depth||0) : 0;
+    smooth(.045,.13,snow.depth||0) : 0;
 }
+
+const planing=state=>smooth(1.35,5.30,state.speed||0);
+export const powderGlide=state=>powderSupport(state)*planing(state);
 
 export function renderedSnowSink(state,dimensions) {
   // The physics releases the compressed layer over multiple ticks on a
   // jump. Retain the same display limit while that residual settles to zero,
   // so takeoff never drops the rider by the full physical sink for one frame.
-  const raw=Math.max(0,state.snowSink||0), glide=powderGlide(state);
-  if(!glide)return raw;
+  const raw=Math.max(0,state.snowSink||0), support=powderSupport(state);
+  if(!support)return raw;
   const scale=dimensions?.scale??1, board=state.gear==='board';
   const load=clamp((state.pressure||0)*.70+Math.abs(state.edge||0)*.25,0,1);
   const depth=smooth(.13,.58,state.snowTerrain.depth);
-  const support=scale*((board?.038:.046)+.027*load+.011*depth);
-  return raw-Math.max(0,raw-support)*glide;
+  // Even a stopped deck bridges part of the powder. At speed it rides
+  // higher, but the lower snow layer still governs drag and suspension.
+  const underfoot=scale*((board?.041:.046)+.024*load+.009*depth+
+    (1-planing(state))*(board?.035:.030));
+  return raw-Math.max(0,raw-underfoot)*support;
 }
 
 export function snowResponse(height,x,z,dx,dz,speed,surface,dimensions,board) {

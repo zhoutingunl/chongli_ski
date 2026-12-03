@@ -226,8 +226,9 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     rider.group.visible=!ride;
     const embodied= (!station || station.view==='wide' || opts.view==='first');
     rider.setVisibility(embodied&&opts.view==='first'?'first':embodied&&opts.view==='tips'?'tips':'body');
+    surface.locate?.(p.x,p.z,opts.quality);
     positionAvatar(rider,p,dt);
-    rider.update(p,dt,clock,helmet.progress);
+    rider.update(p,dt,clock,helmet.progress,surface.detail?.heightAt);
     surface.setRiderShadow(!ride&&(!renderer.shadowMap.enabled||!sun.castShadow||opts.view==='first'||opts.view==='tips')?rider:null);
     if(companion){
       if(ride)companion.group.visible=false;
@@ -489,7 +490,6 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     snap=false;
   }
   function refreshLOD(){
-    surface.locate?.(sim.x,sim.z,opts.quality);
     details.locate(camera.position.x,camera.position.z);
     districts.locate(camera.position.x,camera.position.z,opts.quality);
     forest.locate(camera.position.x,camera.position.z,opts.quality,sim.x,sim.z,sun.castShadow?160:0);

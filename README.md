@@ -114,6 +114,7 @@ npm run test:browser
 ```
 
 只复现万龙选道或儿童姿态时，可以分别运行 `node --test test/navigation.test.js` 或 `node --test test/rider.test.js`。
+道外粉雪中，脚下会压进雪面，板头和板尾根据实际绘制的雪面分别弯曲。单板的刚性中段比双板更长。夜间低速实景可运行 `python3 scripts/browser-tests/powder-field.py <输出目录>`，会保存单双板截图和板端、板腰的实测高度。
 
 ## 小红书小工具
 
