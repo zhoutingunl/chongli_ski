@@ -760,6 +760,7 @@ export function createSkiNavigation(data) {
       arms.push({hit,target});
     }
     const nearby=structures.filter(o=>o.left<top[0]+140&&o.right>top[0]-140&&o.top<top[1]+140&&o.bottom>top[1]-140);
+    const link=data.liftTransfers?.find(link=>link.from===lift.id);
     const samples=[];
     for(const radius of [19,28,38,49,60])for(let j=0;j<24;j++){
       const angle=Math.PI*j/12;
@@ -787,7 +788,7 @@ export function createSkiNavigation(data) {
     }
     samples.sort((a,b)=>b.score-a.score);
     let best;
-    for(const {foot,score} of samples.slice(0,48)){
+    for(const {foot,score} of link?[{foot:link.points[0],score:0}]:samples.slice(0,48)){
       const options=[],names=new Set(), hits=nearestSegments(foot,arms.map(a=>a.hit.trail),side);
       for(const hit of hits){
         const plan=selectLocalRoute(data,byId,graph,goals,structures,side,foot,0,null,hit);
@@ -806,8 +807,16 @@ export function createSkiNavigation(data) {
           choiceId,routeId:plan.id,trailId:trail.id,heading,selectable:true,role:'entry',plan,up,drop});
         names.add(name);
       }
+      if(link){
+        const approach={name:'索道接驳',en:'Lift transfer',target:link.target,targetEn:link.targetEn,endDistance:link.length+.1};
+        const plan=makeRoute({id:link.id,name:link.name,resort:side,destination:side,difficulty:'easy',
+          finishKind:'lift-link',finishLiftId:link.to},link.points,[{trailId:link.id,startIndex:0,endIndex:1}],data,approach);
+        const heading=plan.frame(0).angle;
+        options.push({name:link.name,en:link.en,difficulty:'easy',choiceId:link.id,routeId:link.id,
+          trailId:link.id,heading,selectable:true,role:'entry',plan,up:0,drop:link.fall,transfer:true});
+      }
       if(!options.length)continue;
-      options.sort((a,b)=>a.up-b.up||b.drop-a.drop);
+      options.sort((a,b)=>Number(!!b.transfer)-Number(!!a.transfer)||a.up-b.up||b.drop-a.drop);
       const rank=Math.min(4,options.length)*7+score*.15-options[0].up*3;
       if(!best||rank>best.rank)best={rank,options,foot};
       if(options.length===arms.length&&options.every(o=>o.up<.12))break;
@@ -835,7 +844,7 @@ export function createSkiNavigation(data) {
     });
     const id='upper-'+lift.id;
     const guide={id,siteId:id,type:'summit',resort:side,position:foot,junctionPosition:foot,approach:heading,options:fan,actionable:true};
-    const place={position:foot,heading,guide,route:options[0].plan,
+    const place={position:foot,heading,guide,route:options[0].plan,transfer:options.find(o=>o.transfer),
       camera:{position:[foot[0]-7*Math.sin(heading),foot[1]+7*Math.cos(heading)],height:3,
         target:[foot[0]+13*Math.sin(heading),foot[1]-13*Math.cos(heading)],targetHeight:1.1,fov:64}};
     upperStations.set(lift.id,place);return place;

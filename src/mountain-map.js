@@ -87,6 +87,12 @@ export function createMountainMap(canvas,data,progress,options){
       }
     }
     for(const lift of data.lifts)addLift(lift);
+    for(const link of data.liftTransfers||[]){
+      const points=sampleMapPath(link.points,8).map(([x,z])=>island.point(x,z,.057));
+      const path=new T.Line(new T.BufferGeometry().setFromPoints(points),
+        new T.LineDashedMaterial({color:'#94601d',dashSize:.018,gapSize:.012,depthWrite:false}));
+      path.computeLineDistances();path.renderOrder=2;liftLayer.add(path);
+    }
     addSnowToys(island,data);
   }
 
@@ -112,8 +118,9 @@ export function createMountainMap(canvas,data,progress,options){
     projected=null;
   }
 
+  let showSkied=true;
   function refreshMarks(){
-    const marks=visibleModels.map(({route})=>skiedMapPiste(progress,route)),nextKey=difficulty+':'+marks.join(',');
+    const marks=visibleModels.map(({route})=>showSkied&&skiedMapPiste(progress,route)),nextKey=marks.join(',');
     if(markKey!==nextKey){
       markKey=nextKey;
       if(inkLayers)dispose(inkLayers);
@@ -136,7 +143,7 @@ export function createMountainMap(canvas,data,progress,options){
     const dashScale=height/(camera.top-camera.bottom);
     if(markDashes)markDashes.material.dashScale=dashScale;
     if(selectedCore){
-      const marked=skiedMapPiste(progress,selection);
+      const marked=showSkied&&skiedMapPiste(progress,selection);
       selectedCore.color.set(marked?mapSkiedStyle.line:'#fff0b7');
       selectedDash.visible=marked;selectedDash.material.dashScale=dashScale;
     }
@@ -227,9 +234,10 @@ export function createMountainMap(canvas,data,progress,options){
     if(model){hoverLine=pathLines(model.world,[['#fff0b7',4.1,1]]);island.group.add(hoverLine);}
     canvas.classList.toggle('map-has-hit',!!route);onHover?.(route);draw();
   }
-  function select(route,current,grade=difficulty){
+  function select(route,current,grade=difficulty,marks=showSkied){
+    showSkied=marks;
     if(difficulty!==grade){
-      difficulty=grade;visibleModels=pisteModels.filter(({route})=>mapDifficultyMatches(route,grade));
+      difficulty=grade;markKey=null;visibleModels=pisteModels.filter(({route})=>mapDifficultyMatches(route,grade));
       projected=null;taps.reset();
     }
     selection=route;position=current;setHover(null);

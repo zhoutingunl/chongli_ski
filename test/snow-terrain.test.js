@@ -28,7 +28,7 @@ test('云顶 U 型池保留平底、两侧槽壁和自然连接雪道的进出�
 });
 
 test('两段云顶蘑菇道有各自的雪包，普通金龙道保留原有雪面',()=>{
-  const courses=surface.features.filter(f=>f.kind==='moguls');
+  const courses=surface.features.filter(f=>f.kind==='moguls'&&!f.local);
   assert.equal(courses.length,2);
   for(const f of courses){
     const heights=[];
@@ -151,6 +151,35 @@ test('远细雪面逐格交接，移动、切换画质、跨地形块边界和�
       const refined=detail.stepsAt(i%(cols-1),Math.floor(i/(cols-1)))>1;
       assert.equal(fineTiles[i],refined?1:0);
       assert.equal(coarseTris[i],refined?0:2);
+    }
+  }
+});
+
+test('万龙四段非压雪保留不规则深雪包和计入滑行物理的雪深',()=>{
+  const wild=surface.features.filter(f=>f.local);
+  assert.deepEqual(wild.map(f=>f.id),['w878706033','w259702568','w639930438','w483990514']);
+  const ski=getRiderDimensions({gear:'ski'});
+  for(const f of wild){
+    const s=f.segments.find(s=>s.end-s.start>55),mid=(s.start+s.end)/2;
+    const relief=[];
+    for(let d=-20;d<=20;d+=.55)for(let x=-5;x<=5;x+=1.1){
+      const p=position(s,mid+d,x),snow=surface.sample(...p);
+      assert.equal(snow.kind,'moguls',f.id);
+      assert.ok(snow.depth>.42,f.id);
+      assert.ok(Math.abs(data.height(...p)-data.field.height(...p)-snow.relief)<1e-8);
+      relief.push(snow.relief);
+    }
+    assert.ok(Math.max(...relief)-Math.min(...relief)>.52,f.id+' needs distinct crests and troughs');
+    const [x,z]=position(s,mid,0),snow=surface.sample(x,z);
+    const load=snowResponse(data.height,x,z,s.dx,s.dz,6,snow,ski,false);
+    assert.ok(load.sink>.11,f.id);
+    for(const gear of ['ski','board']){
+      const sim=new Descent(data,{gear,assist:true},getRiderDimensions({gear}));
+      const route=data.pisteRoutes.find(r=>r.primaryTrailIds.includes(f.id));
+      sim.start(route);sim.along=route.closest(x,z).along;
+      Object.assign(sim,{x,z,planIndex:route.at(sim.along).index});sim.surface();
+      assert.equal(sim.onTrail,true,f.id);
+      assert.ok(sim.snowSoftness>.65,f.id);
     }
   }
 });

@@ -25,6 +25,10 @@ export function nearbyLiftStation(data,sim){
     const lift=arrivalLift(data,route);
     if(lift)return {lift,end:'bottom'};
   }
+  if(route.id.startsWith('genting-transfer-')){
+    const target=data.lifts.find(lift=>lift.id===route.finishLiftId);
+    if(target&&distance(x,z,target.points[0])<42)return {lift:target,end:'bottom'};
+  }
   let nearest=null,min=48;
   for(const lift of data.lifts){
     for(const end of ['bottom','top']){

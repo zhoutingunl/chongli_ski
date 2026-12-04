@@ -538,7 +538,7 @@ export async function createWorld(el,data,opts,onEvent,onProgress=()=>{},climate
     sim.trail=null;sim.onTrail=false;sim.upperGuide=place.guide;
     const ahead=data.height(sim.x+12*Math.sin(place.heading),sim.z-12*Math.cos(place.heading));
     const restPitch=summit?-.08-clamp(Math.atan2(sim.ground-ahead,12),0,.4):-.055;
-    station={side,lift,end,summit,guide:place.guide,eye:point(place.camera.position,place.camera.height),
+    station={side,lift,end,summit,guide:place.guide,transfer:place.transfer,eye:point(place.camera.position,place.camera.height),
       target:point(place.camera.target,place.camera.targetHeight),fov:place.camera.fov||58,restPitch};
     station.homeEye=station.eye.clone();station.homeTarget=station.target.clone();station.view='wide';
     if(lift&&end==='bottom'&&!summit)parkFacing(place.heading);

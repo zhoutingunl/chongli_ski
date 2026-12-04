@@ -104,7 +104,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
   function gates(route,at,side,lift,end='top',summit=false){
     sim.start(route);Object.assign(sim,{mode:summit?'summit':'station',x:at.position[0],z:at.position[1],heading:at.heading,travelHeading:at.heading,trail:null});
     sim.y=sim.ground=sim.startY=data.height(sim.x,sim.z);
-    sim.upperGuide=at.guide;station={side,lift,end,summit,guide:at.guide,view:'wide'};ride=null;resetView();draw();kick();
+    sim.upperGuide=at.guide;station={side,lift,end,summit,guide:at.guide,transfer:at.transfer,view:'wide'};ride=null;resetView();draw();kick();
   }
   function stage(route,arrivalLift){
     helmet.reset();
@@ -222,6 +222,7 @@ export function createFlatWorld(canvas,data,opts,onEvent,climate=createMountainC
       trace(trail.points,night?'#435873':'#c3d6dd',Math.max(2,trail.width*scale*.72));
       trace(trail.points,difficultyColor[trail.difficulty]||'#627f91',1.6);
     }
+    for(const link of data.liftTransfers||[])trace(link.points,night?'#aa895a':'#b28248',1.6);
     if(sim.mode!=='summit')trace(sim.route.points,night?'#ffc77f':'#a45e23',2.7);
     drawBuildingFootprints(ctx,buildings,position,scale,w,h,night);
     ctx.setLineDash([4,6]);

@@ -44,7 +44,8 @@
 .map-legend button:hover,.map-legend button:focus-visible{background:#d7e8ed}
 .map-legend button[aria-pressed=true]{color:#103f4e;background:#d2e8ea;border-color:#39727b}
 .map-tools .map-legend i{flex:none;width:10px;height:2px;border-radius:3px;background:var(--map-grade,#758da0)}
-.map-skied-key{min-height:23px;margin-inline:2px 4px;padding-inline-start:6px;border-inline-start:1px solid #9db5bc;color:#004c48;font-weight:750}
+.map-legend .map-skied-key[aria-pressed=true]{color:#004c48}
+.map-legend button[aria-pressed=false]{opacity:.58}
 .map-tools .map-legend i.piste-ink{display:grid;place-content:center;width:16px;height:12px;background:#004c48;color:#d9fff0;font:700 11px/1 var(--sans);border-radius:4px}
 .map-tools .map-zoom{padding:1px;gap:0;margin-left:auto}
 .map-tools .map-zoom button{color:#204d64;width:31px;height:31px;border-radius:9px}

@@ -41,6 +41,11 @@ test('难度筛选不会绘制其他等级的当前选线或联滑段，已滑�
   assert.equal(mapSelectionPaths(easy,'all').connection,easy.points);
   assert.equal(mapSelectionPaths(crossing,'intermediate'),null);
   assert.equal(mapSelectionPaths(crossing,'all').main,crossing.points);
+  const hidden=new Set(['intermediate','advanced']);
+  assert.equal(mapDifficultyMatches(easy,hidden),true);
+  assert.equal(mapDifficultyMatches(crossing,hidden),false);
+  assert.deepEqual(mapSelectionPaths(easy,hidden),{main:easy.points.slice(easy.primaryStartIndex,easy.primaryEndIndex+1)});
+  assert.equal(mapSelectionPaths(easy,new Set()).connection,easy.points);
 });
 
 test('同一片山体覆盖两侧雪道，三维线位采样使用可见雪面的相同三角网格',()=>{

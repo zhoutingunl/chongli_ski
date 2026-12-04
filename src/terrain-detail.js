@@ -4,10 +4,10 @@ import * as THREE from 'three';
 // DEM-aligned cells as the rider moves. The outer collar joins the coarse DEM.
 export function createTerrainDetail(scene,field,snow,material,coverCell) {
   const {bounds,cols,rows,dx,dz}=field;
-  const fixed=new Set(), active=new Map(), cache=new Map(), drawn=new Map();
+  const fixed=new Set(), local=new Set(), active=new Map(), cache=new Map(), drawn=new Map();
   let revision=0;
   const key=(c,r)=>r*(cols-1)+c;
-  for(const f of snow.features){
+  for(const profile of snow.features)for(const f of profile.segments||[profile]){
     const xmin=Math.floor((f.bounds.minX-bounds.minX)/dx)-1;
     const xmax=Math.floor((f.bounds.maxX-bounds.minX)/dx)+1;
     const zmin=Math.floor((f.bounds.minZ-bounds.minZ)/dz)-1;
@@ -16,7 +16,7 @@ export function createTerrainDetail(scene,field,snow,material,coverCell) {
       const x=bounds.minX+(c+.5)*dx-f.x,z=bounds.minZ+(r+.5)*dz-f.z;
       const along=x*f.dx+z*f.dz, side=Math.abs(z*f.dx-x*f.dz);
       const margin=Math.hypot(dx,dz)*.66+5;
-      if(along>=f.start-margin&&along<=f.end+margin&&side<=f.width+margin)fixed.add(key(c,r));
+      if(along>=f.start-margin&&along<=f.end+margin&&side<=f.width+margin)(profile.local?local:fixed).add(key(c,r));
     }
   }
   function edges(c,r,adjacent) {
@@ -43,8 +43,8 @@ export function createTerrainDetail(scene,field,snow,material,coverCell) {
       if(i<0||j<0||i>steps||j>steps)continue;
       const k=j*stride+i;
       points.set([x,field.height(x,z)+rise,z],k*3);
-      const powder=sample.kind==='powder'?sample.strength*collar:0;
-      const weathered=sample.kind==='moguls'?sample.strength*.96*collar:powder;
+      const powder=sample.depth>0?sample.strength*collar:0;
+      const weathered=sample.kind==='moguls'?Math.min(1,sample.strength*(sample.depth>0?1.48:.96))*collar:powder;
       surface.set([powder,sample.rim*collar,weathered],k*3);
       if(i<steps&&j<steps)triangles.push(k,k+stride,k+1,k+1,k+stride,k+stride+1);
     }
@@ -103,12 +103,15 @@ export function createTerrainDetail(scene,field,snow,material,coverCell) {
     const top=Math.max(0,r0-reach),bottom=Math.min(rows-1,r0+reach+1);
     const adjacent=(c,r)=>c>=left&&c<right&&r>=top&&r<bottom&&!isFixed(c,r);
     const keep=new Set();
+    let fine=false;
+    for(let r=top;r<bottom;r++)for(let c=left;c<right;c++)fine||=local.has(key(c,r));
+    const steps=fine?(reach===1?32:40):reach===1?16:24;
     for(let r=top;r<bottom;r++)for(let c=left;c<right;c++){
       if(!adjacent(c,r))continue;
-      const border=edges(c,r,adjacent), name=key(c,r)*32+border+(reach===1?16:0);
+      const border=edges(c,r,adjacent), name=key(c,r)*64+border+(reach===1?16:0)+(fine?32:0);
       keep.add(name);
       if(active.has(name))continue;
-      const tile=cache.get(name)||mesh(c,r,border,reach===1?16:24);
+      const tile=cache.get(name)||mesh(c,r,border,steps);
       cache.delete(name);
       const id=key(c,r);
       if(!drawn.has(id))coverCell?.(c,r,true);
@@ -117,7 +120,7 @@ export function createTerrainDetail(scene,field,snow,material,coverCell) {
     for(const [name,tile] of active){
       if(keep.has(name))continue;
       scene.remove(tile);active.delete(name);cache.set(name,tile);
-      const id=Math.floor(name/32);
+      const id=Math.floor(name/64);
       if(drawn.get(id)===tile){
         drawn.delete(id);coverCell?.(id%(cols-1),Math.floor(id/(cols-1)),false);
       }

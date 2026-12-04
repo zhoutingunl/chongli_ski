@@ -6,7 +6,7 @@ export const mapResortColors={wanlong:'#e8a796',genting:'#7fc5ce'};
 export const mapTrailColors={easy:'#489e61',intermediate:'#478bc9',advanced:'#cb6959',expert:'#9065a3'};
 export const mapSkiedStyle={edge:'#f4fcff',line:'#004c48',dash:'#d9fff0'};
 export const mapLiftInk='#456080';
-export const mapDifficultyMatches=(route,grade)=>grade==='all'||route.difficulty===grade;
+export const mapDifficultyMatches=(route,grade)=>grade instanceof Set?!grade.has(route.difficulty):grade==='all'||route.difficulty===grade;
 export function skiedMapPiste(progress,route){
   const {ridden,total}=progress?.forRoute(route)||{};
   return total>0&&ridden===total;
@@ -34,7 +34,7 @@ export function mapSelectionPaths(route,grade){
   const own=ownPiste(route);
   // A connecting route may use pistes of other grades. Don't draw it when
   // the legend is filtering out those pistes.
-  if(grade!=='all')return own?{main:own}:null;
+  if(grade instanceof Set?grade.size>0:grade!=='all')return own?{main:own}:null;
   return {main:own||route.points,connection:own?.length<route.points.length?route.points:null};
 }
 

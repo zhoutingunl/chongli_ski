@@ -92,7 +92,8 @@ export class TrailMap {
   showLifts(on){this.liftsVisible=on;this.draw();}
   changeZoom(factor){this.taps.reset();this.zoom=clamp(this.zoom*factor,0.85,4.5);this.draw();}
   reset(){this.taps.reset();this.zoom=1;this.panX=this.panZ=0;this.draw();}
-  select(route,position,grade=this.difficulty){
+  select(route,position,grade=this.difficulty,showSkied=this.showSkied??true){
+    this.showSkied=showSkied;
     if(this.difficulty!==grade){
       this.difficulty=grade;this.taps.reset();this.projected=null;
       this.el.classList.remove('map-has-hit');this.onHover?.(null);
@@ -102,7 +103,7 @@ export class TrailMap {
   drawPistes(c,line){
     const visible=this.pistes.filter(({route})=>mapDifficultyMatches(route,this.difficulty));
     const unskied=[],skied=[];
-    for(const piste of visible)(skiedMapPiste(this.progress,piste.route)?skied:unskied).push(piste);
+    for(const piste of visible)(this.showSkied!==false&&skiedMapPiste(this.progress,piste.route)?skied:unskied).push(piste);
     const stroke=(pistes,color,width)=>{
       if(!pistes.length)return;
       c.strokeStyle=color;c.lineWidth=width;c.beginPath();for(const {points} of pistes)line(points);c.stroke();
@@ -118,7 +119,7 @@ export class TrailMap {
       if(paths.connection){
         c.save();c.setLineDash([4,4]);stroke([{points:paths.connection}],'#aa7753',1.45);c.restore();
       }
-      const chosen=[{points:paths.main}],marked=skiedMapPiste(this.progress,this.route);
+      const chosen=[{points:paths.main}],marked=this.showSkied!==false&&skiedMapPiste(this.progress,this.route);
       stroke(chosen,'#ed9d3f',4.65);stroke(chosen,marked?mapSkiedStyle.line:'#fff0b7',2.35);
       if(marked)ticks(chosen);
     }
@@ -163,6 +164,11 @@ export class TrailMap {
       const pistes=this.drawPistes(c,line);
       this.projected=pistes.visible.map(({route,points})=>({route,points:points.map(([x,z])=>({x:px(x),y:pz(z)}))}));
       endpoints=pistes.endpoints;
+      if(this.liftsVisible&&this.data.liftTransfers?.length){
+        c.strokeStyle='#94601d';c.lineWidth=1.6;c.setLineDash([3,2]);c.beginPath();
+        for(const link of this.data.liftTransfers)line(link.points);
+        c.stroke();c.setLineDash([]);
+      }
     }
     for(const [x,z] of endpoints){
       c.fillStyle='#ed9d3f';c.beginPath();c.arc(px(x),pz(z),mini?2.4:3.5,0,Math.PI*2);c.fill();

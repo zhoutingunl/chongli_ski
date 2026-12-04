@@ -70,7 +70,7 @@ function applySavedPreferences(){
   prefs.volume=clamp(Number.isFinite(+prefs.volume)?+prefs.volume:75,0,100);
 }
 const sound=new MountainSound(),music=new MountainMusic(sound),climate=createMountainClimate();
-let mapRegion='all',mapDifficulty='all',mapPicked=false,mapLifts=true,clearedMarks;
+let mapRegion='all',mapDifficulty=new Set(),mapPicked=false,mapLifts=true,mapSkied=true,clearedMarks;
 let data,world,large,pisteProgress,routeId=prefs.resort+'-classic',mapId=routeId,summitChoice='';
 let sharedRouteId=isDouyin?null:new URLSearchParams(location.search).get('run');
 let lastArrival=null;
@@ -351,7 +351,7 @@ function highlightedMapRoute(){
   return mapDifficultyMatches(route,mapDifficulty)?route:null;
 }
 function syncMapSelection(map=large){
-  map?.select(highlightedMapRoute(),inWorld()?world.sim:null,mapDifficulty);
+  map?.select(highlightedMapRoute(),inWorld()?world.sim:null,mapDifficulty,mapSkied);
 }
 function mountMap(stage){
   const active=()=>stage.isConnected&&page==='map';
@@ -621,6 +621,7 @@ function paintHUD(){
   paintSplit(s.splits);
   const bare=s.trail?.name?.replace(/[（(].*$/,'');let grade=label(difficultyName[s.trail?.difficulty]||'道外');
   const approach=screen==='run'?s.approach:null;
+  if(screen==='run'&&s.onTrail&&s.snowTerrain?.kind==='moguls'&&s.snowTerrain.depth>.17)grade=t('野雪蘑菇','Powder moguls');
   if(approach)grade=t('连接道','Connector');
   if(screen==='base')grade=r.finishKind==='training-runout'?t('训练场终点','Training runout'):t('山脚停留','Base area');
   if(station)grade=station.trailhead?t('雪道起点','Trailhead'):station.summit?t('山顶观景','Summit lookout'):t('索道站','Lift station');
@@ -628,7 +629,7 @@ function paintHUD(){
   $('#elevation').textContent=t('海拔 ','Elevation ')+meters(s.y)+' m  ·  '+grade;
   const liftStationName=station?.lift?.meta?.name||station?.lift?.name;
   const trail=station?(station.trailhead?label(r.name):station.guide?label(liftStationName)+t('上站',' upper station'):station.summit?(station.side==='wanlong'?label('红花梁'):t('云顶山顶','Genting summit')):label(liftStationName)):lift?resort(lift.resort)+' · '+label(lift.name):label(bare||'道外');
-  $('#trail-name').textContent=screen==='base'?(r.finishKind==='training-runout'?label(r.name)+t('终点',' finish'):resort(r.destination)+t('山脚',' base')):approach?t(approach.name,approach.en):trail;
+  $('#trail-name').textContent=screen==='base'?(r.finishKind==='training-runout'?label(r.name)+t('终点',' finish'):r.approach?.name==='索道接驳'?t(r.approach.target,r.approach.targetEn):resort(r.destination)+t('山脚',' base')):approach?t(approach.name,approach.en):trail;
   $('#look-reset').hidden=!world.looking||!!page;
   $('#station-card').classList.toggle('turned',!!station&&world.looking);
   const d=Math.abs(Math.round(s.slope)),uphill=s.slope<-1.1,dir=lift?(lift.dir>0?t('上行','Ascent'):t('下行','Descent')):'';
@@ -650,6 +651,9 @@ function paintHUD(){
   if(near)$('#near-lift-label').textContent=label(near.name)+' · '+label('上车');
   if(lift){$('#lift-text').textContent=resort(lift.resort)+' · '+label(lift.name)+' · '+dir+' '+Math.round(lift.progress*100)+'%';$('[data-act="skip-lift"] span').textContent=lift.dir>0?t('直达上站','Skip to upper station'):t('直达下站','Skip to lower station');}
   if(station){
+    const transfer=$('[data-act="lift-transfer"]');
+    transfer.hidden=!station.transfer;
+    if(station.transfer)transfer.textContent=t(station.transfer.name,station.transfer.en);
     $('#station-title').textContent=station.trailhead?label(r.name):station.guide?label(liftStationName)+t('上站',' upper station'):station.summit?(station.side==='wanlong'?t('万龙山顶木屋 · 七索上站','Wanlong summit lodge · Lift 7'):t('云顶山脊 · 芍药花道口','Genting ridge · Peony entrance')):resort(station.side)+' · '+label(liftStationName);
     $('#station-note').textContent=station.summit&&!world.looking?
       t('点 ↑ 顺坡起滑 · 拖动环顾','Tap ↑ to ski downhill · drag to look'):
@@ -682,7 +686,7 @@ function openPanel(k){
   if(k==='map'&&previousPage!=='map')mapId=(screen==='summit'&&summitChoice)||world?.sim.route?.id||routeId;
   if(k==='map'&&screen==='home')mapId=routeId;
   if(k==='map'&&previousPage!=='map'){
-    mapRegion=mapDifficulty='all';mapPicked=false;mapLifts=true;clearedMarks=null;
+    mapRegion='all';mapDifficulty=new Set();mapPicked=false;mapLifts=mapSkied=true;clearedMarks=null;
   }
   $('#overlay').classList.toggle('lobby-fitting',screen==='home'&&['rider','companion','environment'].includes(k));
   $('#overlay').classList.toggle('scoreboard-page',k==='records');
@@ -730,9 +734,9 @@ function renderPanel(keep=false){
     const sortTabs=mapSortFields.map(by=>'<button data-choice="mapSort" data-value="'+by+'"></button>').join('');
     const grades=Object.keys(mapTrailColors).filter(d=>data.allRoutes.some(r=>r.difficulty===d));
     const legend=grades.map(d=>
-      choice('mapDifficulty',d,'<i class="grade-'+d+'" aria-hidden="true"></i>'+label(difficultyName[d]),mapDifficulty)).join('')+
+      choice('mapDifficulty',d,'<i class="grade-'+d+'" aria-hidden="true"></i>'+label(difficultyName[d]),mapDifficulty.has(d)?'':d)).join('')+
       '<button class="map-lift-toggle" data-act="map-lifts" aria-pressed="'+mapLifts+'">'+glyph('lift',14)+t('缆车','Lifts')+'</button>'+
-      '<span class="map-skied-key"><i class="piste-ink" aria-hidden="true">✓</i>'+visited+'</span>';
+      '<button class="map-skied-key" data-act="map-skied" aria-pressed="'+mapSkied+'"><i class="piste-ink" aria-hidden="true">✓</i>'+visited+'</button>';
     const controls=[['zoom-out','minus',t('缩小','Zoom out')],['recenter','compass',t('复位','Reset map')],['zoom-in','plus',t('放大','Zoom in')]];
     putMarkup(p,heading('TRAIL MAP','双雪场',label('雪场地图'))+
       '<div class="map-regions">'+regions+'<p class="piste-progress"></p>'+button('clear-marks','','map-clear')+'</div>'+
@@ -778,7 +782,7 @@ function paintMapList(){
   const filter=mapRegion==='all'?null:mapRegion;
   const {ridden,total}=pisteProgress.totals(filter),visited=t('已滑过','Skied');
   for(const button of $$('.map-regions [data-choice="mapRegion"]'))button.setAttribute('aria-pressed',String(button.dataset.value===mapRegion));
-  for(const button of $$('.map-legend [data-choice="mapDifficulty"]'))button.setAttribute('aria-pressed',String(button.dataset.value===mapDifficulty));
+  for(const button of $$('.map-legend [data-choice="mapDifficulty"]'))button.setAttribute('aria-pressed',String(!mapDifficulty.has(button.dataset.value)));
   putMarkup($('.piste-progress'),visited+' <b>'+ridden+' / '+total+'</b> '+t('条雪道','pistes'));
   const clear=$('[data-act="clear-marks"]');
   clear.textContent=clearedMarks?t('撤销清除','Undo clear'):t('清除双雪场标记','Clear both resorts’ marks');
@@ -794,7 +798,7 @@ function paintMapList(){
 }
 function mapSkiedBadge(route){
   const {ridden,total}=pisteProgress.forRoute(route),visited=t('已滑过','Skied');
-  if(!ridden)return '';
+  if(!mapSkied||!ridden)return '';
   return '<small class="piste-badge">'+(ridden===total?glyph('check',12)+visited:visited+' '+ridden+'/'+total)+'</small>';
 }
 function resetMapMarks(){
@@ -842,7 +846,8 @@ function setChoice(kind,v,fromMap=false){
     mapRegion=v;paintMapList();$('.route-list').scrollTop=0;return;
   }
   if(kind==='mapDifficulty'){
-    mapDifficulty=v===mapDifficulty?'all':v;
+    mapDifficulty=new Set(mapDifficulty);
+    if(!mapDifficulty.delete(v))mapDifficulty.add(v);
     syncMapSelection();paintMapList();mapAction();$('.route-list').scrollTop=0;return;
   }
   if(kind==='look'){world.lookAroundStation(v);hudVisible(true);paintHUD();return;}
@@ -997,8 +1002,17 @@ function action(a){
     const route=data.allRoutes.find(r=>r.id===(world.sim.continuedFrom?.id||world.sim.route.id))||world.sim.route;discardMap();page='';showOverlay(false);screen='trailhead';recorded=false;
     clearInputs();world.trailhead(route);hudVisible(true);paintHUD();refreshMusic();return;
   }
+  if(a==='lift-transfer'&&world?.station?.transfer){
+    const {choiceId,heading}=world.station.transfer;
+    return pushOff('up',choiceId,heading);
+  }
   if(a==='launch-trail'&&screen==='trailhead')return launch(world.sim.route);
   if(a==='clear-marks')return resetMapMarks();
+  if(a==='map-skied'&&page==='map'){
+    mapSkied=!mapSkied;
+    $('[data-act="map-skied"]').setAttribute('aria-pressed',String(mapSkied));
+    syncMapSelection();paintMapList();mapAction();return;
+  }
   if(a==='map-lifts'&&page==='map'){
     mapLifts=!mapLifts;
     $('[data-act="map-lifts"]').setAttribute('aria-pressed',String(mapLifts));

@@ -82,7 +82,7 @@ export class Descent {
       if (leg) {
         this.trail = near.trail?.id===leg.trailId ? named : this.data.trails.find(t => t.id === leg.trailId) || this.trail;
         this.onTrail = true;
-        this.snowSoftness = Math.min(this.snowSoftness,.32);
+        if(!this.snowTerrain?.depth)this.snowSoftness = Math.min(this.snowSoftness,.32);
       }
     }
   }

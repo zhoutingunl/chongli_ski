@@ -1,3 +1,5 @@
+import {wanlongMoguls,wildMogulSurface} from './wanlong-moguls.js';
+
 const groomed = Object.freeze({kind:'groomed', relief:0, depth:0, rim:0, strength:0});
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 function smooth(lo, hi, x) {
@@ -50,9 +52,10 @@ function bumpField(along, across, width) {
 
 // Use survey coordinates for the park and the FIS competition profile for
 // the approximate halfpipe shape (220 m course, 22 m wide, 7.2 m walls).
-export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
+export function createSnowTerrain(baseHeight,index,trails,apronIndex,transfers=[]) {
   const byId=new Map(trails.map(trail=>[trail.id,trail]));
-  const features=layouts.flatMap(([id,kind,width])=>{
+  const wild=wanlongMoguls(byId);
+  const courses=layouts.flatMap(([id,kind,width])=>{
     const trail=byId.get(id);
     return trail ? [course(trail,kind,width)] : [];
   });
@@ -65,7 +68,16 @@ export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
     return smooth(edge,edge+fade,hit.distance);
   }
   function measure(x,z,out,nearest) {
-    for(const f of features){
+    for(const f of transfers){
+      const b=f.bounds;
+      if(x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
+      const grade=f.reliefAt(x,z);
+      if(grade){
+        if(out)Object.assign(out,groomed,grade,{kind:'groomed'});
+        return grade.relief;
+      }
+    }
+    for(const f of courses){
       const b=f.bounds;
       if(x<b.minX||x>b.maxX||z<b.minZ||z>b.maxZ)continue;
       const rx=x-f.x, rz=z-f.z, along=rx*f.dx+rz*f.dz, across=rz*f.dx-rx*f.dz;
@@ -91,6 +103,8 @@ export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
     }
 
     const near=nearest||index.near(x,z);
+    const raw=wildMogulSurface(wild,x,z,near,noise,hash);
+    if(raw){if(out)Object.assign(out,raw);return raw.relief;}
     const glade=near.trail && gladedTrails.has(near.trail.id);
     const edge=(near.trail?.width||36)*.5;
     let fringe=glade?1:smooth(edge+1,edge+15,near.distance);
@@ -105,7 +119,7 @@ export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
     return relief;
   }
   return {
-    features,
+    features:[...courses,...wild,...transfers],
     height(x,z){return baseHeight(x,z)+measure(x,z);},
     sample(x,z,near) {
       const out={};
@@ -117,7 +131,7 @@ export function createSnowTerrain(baseHeight,index,trails,apronIndex) {
 
 export function powderSupport(state) {
   const snow=state.snowTerrain;
-  return state.mode==='run'&&snow?.kind==='powder' ?
+  return state.mode==='run'&&(snow?.kind==='powder'||snow?.kind==='moguls'&&snow.depth>0) ?
     smooth(.045,.13,snow.depth||0) : 0;
 }
 

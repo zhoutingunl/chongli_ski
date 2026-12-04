@@ -7,6 +7,7 @@ export const difficultyName = {easy:'初级', intermediate:'中级', advanced:'�
 export const difficultyColor = {easy:'#8fc79d', intermediate:'#84b9e2', advanced:'#e49c85', expert:'#c49eb8'};
 import {loadData} from './platform.js';
 import {createSnowTerrain} from './snow-terrain.js';
+import {gentingTransfers} from './genting-transfers.js';
 
 export class HeightField {
   constructor({bounds, dem}) {
@@ -234,7 +235,8 @@ export function prepareMountain(raw){
       return {width:22,points:[position,...via,trail.points[join]]};
     });
     data.apronIndex=new TrailIndex(data.aprons);
-    data.snowTerrain=createSnowTerrain(data.height,data.index,data.trails,data.apronIndex);
+    data.liftTransfers=gentingTransfers(data.lifts,data.height);
+    data.snowTerrain=createSnowTerrain(data.height,data.index,data.trails,data.apronIndex,data.liftTransfers);
     data.height=data.snowTerrain.height;
   }
   data.routes=raw.routes.map(r=>new SkiRoute(r,data));
