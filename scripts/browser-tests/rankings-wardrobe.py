@@ -112,7 +112,8 @@ def check_native(browser,origin,out):
         panel.locator('.finish-actions [data-act=records]').tap()
 
     def assert_fallback(metres):
-        panel.get_by_text('公开榜在支持排行榜的小红书小工具里查看。',exact=False).wait_for()
+        panel.get_by_role('heading',name='滑行记录').wait_for()
+        assert panel.locator('.ski-board-empty').count()==0
         assert panel.locator('.ski-board-row').count()==0 and manual_submit.count()==0
         assert own.locator('strong').text_content()==f'{metres/1000:.2f} km'
 
@@ -219,6 +220,11 @@ def check_preview(browser,html):
     # The single-file build has enabled markup before its inline script runs.
     page.goto(html.as_uri(),wait_until='load')
     panel=page.locator('#panel')
+    page.locator('#home [data-act=records]:enabled').tap(timeout=30000)
+    panel.get_by_role('heading',name='滑行记录').wait_for()
+    assert panel.locator('.ski-board-own strong').is_visible()
+    assert panel.locator('.ski-board-empty, .ski-board-caption b').count()==0
+    panel.locator('[data-act=close-panel]').tap()
     page.locator('#home [data-act=environment]:enabled').tap(timeout=30000)
     panel.locator('[data-choice=artEnabled][data-value=on]').tap()
     assert panel.locator('[data-choice=artScene]').count()>0

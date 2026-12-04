@@ -11,8 +11,11 @@
   box-shadow:inset 0 0 35px #f6fbff55}
 .map-stage canvas:focus-visible{outline:2px solid #236c78;outline-offset:-3px;border-radius:15px}
 .map-stage canvas.map-has-hit{cursor:pointer}.map-stage canvas.map-dragging{cursor:grabbing}
-.map-stage-flag,.map-compass,.map-tools,.map-hover,.map-loading,.map-landmark,.map-resort-key{position:absolute;z-index:1}
-.map-stage-flag,.map-compass,.map-hover,.map-loading,.map-landmark,.map-resort-key{pointer-events:none}
+.map-stage-flag,.map-compass,.map-tools,.map-hover,.map-loading,.map-landmark,.map-lift-pin,.map-resort-key{position:absolute;z-index:1}
+.map-stage-flag,.map-compass,.map-hover,.map-loading,.map-landmark,.map-lift-pin,.map-resort-key{pointer-events:none}
+.map-lift-pin{display:grid;place-items:center;width:20px;height:20px;transform:translate(-50%,-50%);border:1px solid #687e9a;
+  border-radius:6px;background:#f8fcff;color:#456080;box-shadow:0 1px 4px #22456545}
+.map-tools .map-lift-toggle svg{flex:none}
 .map-landmark{--peak-offset:0px;display:flex;align-items:center;gap:4px;transform:translate(-50%,-100%);white-space:nowrap;
   color:#25485c;font:700 11px/1.1 var(--sans)}
 .map-landmark b{position:relative;display:block;left:var(--peak-offset);bottom:5px;border-radius:9px;padding:3px 6px;
@@ -51,7 +54,8 @@
 .map-route-panel{grid-area:routes;min-width:0;min-height:0;contain:size;display:grid;grid-template-rows:auto minmax(0,1fr);position:relative;padding:10px;border:1px solid #dceceb30;border-radius:14px;background:#10253166}
 .map-route-panel .map-order{display:block;margin-bottom:8px}
 .map-order h3{margin:0 0 3px;font:600 15px/1.3 var(--sans);color:#f4f7f3}
-.map-order .map-sort-tabs{gap:2px}.map-order .map-sort-tabs button{padding:3px 6px;font-size:11px;min-height:28px}
+.map-order .map-sort-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+.map-order .map-sort-tabs button{min-width:0;white-space:nowrap;padding:3px 2px;font-size:11px;min-height:28px}
 .map-layout .route-list{position:relative;max-height:none;min-height:0;display:flex;gap:4px;scrollbar-width:thin;scrollbar-color:#b6d7d459 transparent}
 .map-route-panel .route-choice{display:grid;grid-template-columns:8px minmax(0,1fr);align-items:start;gap:8px;padding:8px;border-radius:8px;background:#213744aa;min-height:46px}
 .map-route-panel .route-choice[aria-pressed=true]{border-color:#eed0a1;background:#4c413bd1}

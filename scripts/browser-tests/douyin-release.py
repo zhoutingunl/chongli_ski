@@ -40,6 +40,24 @@ def check_portrait_hint(page):
     assert '请横屏滑雪' in hint.inner_text()
     assert page.locator('#app').is_hidden()
 
+def overlay_host_bar(page):
+    page.evaluate("""() => {
+      const bar=document.createElement('div');
+      bar.id='simulated-host-bar';
+      bar.style.cssText='position:fixed;inset:0 0 auto;height:61px;z-index:10000;background:#142431b3;color:white;padding:12px 16px;display:flex;justify-content:space-between';
+      const title=document.createElement('span'), buttons=document.createElement('span');
+      title.textContent='崇礼万龙云顶雪场滑雪模拟器 · 由 @北来南往 创作';
+      buttons.textContent='分享　×';
+      bar.append(title,buttons);
+      document.body.appendChild(bar);
+      window.hostClicks=0;
+      bar.addEventListener('click',()=>window.hostClicks++);
+    }""")
+
+def check_below_host(locator):
+    target=locator.bounding_box()
+    assert target and target['y']>=61,target
+
 def ready(page,origin):
     page.goto(origin,wait_until='domcontentloaded')
     page.locator('#home [data-act=start]:enabled').wait_for()
@@ -68,12 +86,38 @@ def run_world(browser,origin,out):
         ('companion load failed','couldn\'t load texture','terrain image failed','art scene failed')) else None)
     ready(page,origin)
     assert set(page.evaluate('Object.keys(window.ridgelineRigs)'))=={'husky','collie','shiba','bengal'}
+    overlay_host_bar(page)
     home=page.locator('#home')
     panel=page.locator('#panel')
+    check_below_host(home.locator('.top-tools [data-act=sound]'))
+    check_below_host(home.locator('#lobby-title'))
+    home.locator('[data-act=records]').tap()
+    close=panel.locator('[data-act=close-panel]')
+    check_below_host(close)
+    check_below_host(page.locator('#pause-nav .resume'))
+    assert panel.get_by_role('heading',name='滑行记录').is_visible()
+    assert not panel.locator('.ski-board-empty, .ski-board-caption b').count()
+    close.tap()
     home.locator('[data-act=map]').tap()
     page.locator('.map-stage[data-map-mode="3d"]').wait_for()
     assert page.locator('#overlay.screen.active').is_visible()
-    panel.locator('[data-act=close-panel]').tap()
+    check_below_host(close)
+    check_below_host(page.locator('#pause-nav .resume'))
+    pane=panel.bounding_box()
+    travel=panel.locator('[data-act=apply-route]').bounding_box()
+    assert travel and travel['y']+travel['height']<=pane['y']+pane['height'],(travel,pane)
+    sort=panel.locator('.map-sort-tabs button').evaluate_all('nodes=>nodes.map(n=>[n.textContent,n.getBoundingClientRect().top])')
+    assert len({top for _,top in sort})==1 and sort[-1][0].startswith('未滑'),sort
+    assert not panel.locator('.map-legend [data-value=all]').count()
+    marks=panel.locator('.map-lift-pin:visible')
+    marks.first.wait_for()
+    lifts=panel.locator('[data-act=map-lifts]')
+    lifts.tap()
+    marks.first.wait_for(state='hidden')
+    lifts.tap()
+    marks.first.wait_for()
+    if out: page.screenshot(path=out/'map_host_safe.png')
+    close.tap()
     home.locator('[data-act=environment]').tap()
     panel.locator('[data-choice=artEnabled][data-value=on]').tap()
     panel.locator('[data-choice=artScene][data-value=ink]').tap()
@@ -93,6 +137,8 @@ def run_world(browser,origin,out):
     hud.locator('#view-shortcut').wait_for(timeout=30000)
     page.wait_for_function("parseInt(document.querySelector('#speed').textContent,10)>5",timeout=30000)
     check_controls(page,'#direction-pad .dir-key, .hud-tools button:visible, #view-shortcut, .ride-actions .control:visible')
+    check_below_host(hud.locator('.game-top'))
+    check_below_host(hud.locator('.hud-reading'))
     if out: page.screenshot(path=out/'ski_landscape.png')
     page.set_viewport_size({'width':390,'height':844})
     check_portrait_hint(page)
@@ -105,6 +151,7 @@ def run_world(browser,origin,out):
     assert page.locator('#overlay.screen.active').is_visible()
     page.locator('#pause-nav [data-act=settings]').tap()
     assert not panel.locator('[data-act=language]').count()
+    assert page.evaluate('hostClicks')==0
     assert not external and not errors and not asset_errors and page.evaluate('window.forbidden')==[],(external,errors,asset_errors,page.evaluate('window.forbidden'))
     page.reload(wait_until='domcontentloaded')
     page.locator('#home [data-act=start]:enabled').wait_for()

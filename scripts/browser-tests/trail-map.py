@@ -82,10 +82,22 @@ def grade_button(page, grade):
 
 
 def assert_difficulty(page, active):
-    expect(page.locator('.map-legend [aria-pressed=true]')).to_have_attribute('data-value', active)
+    checked=page.locator('.map-legend [data-choice=mapDifficulty][aria-pressed=true]')
     if active != 'all':
+        expect(checked).to_have_attribute('data-value', active)
         expect(page.locator(f'.route-choice .route-dot.grade-{active}').first).to_be_visible()
         expect(page.locator(f'.route-choice .route-dot:not(.grade-{active})')).to_have_count(0)
+    else:
+        expect(checked).to_have_count(0)
+
+def assert_lifts_toggle(page):
+    markers=page.locator('.map-lift-pin:visible')
+    lift=page.locator('[data-act=map-lifts]')
+    expect(markers.first).to_be_visible()
+    lift.click()
+    expect(markers).to_have_count(0)
+    lift.click()
+    expect(markers.first).to_be_visible()
 
 
 def assert_filter(page, active):
@@ -284,10 +296,11 @@ def check_desktop(browser, base):
         x, y = canvas_center(page)
         start = shared_view(page)
         relief = assert_exaggerated_relief(page)
-        expect(page.locator('[data-map-landmark]')).to_have_count(2)
+        expect(page.locator('.map-landmark')).to_have_count(2)
         expect(page.locator('[data-map-landmark=wanlong-peak]')).to_have_text(re.compile(r'^21\d{2} m$'))
         expect(page.locator('[data-map-landmark=genting-peak]')).to_have_text(re.compile(r'^21\d{2} m$'))
         expect(page.locator('.map-resort-key')).to_be_visible()
+        assert_lifts_toggle(page)
         for points in start.values():
             assert_points_fit(page, points)
         page.mouse.move(x, y)
@@ -430,7 +443,7 @@ def check_mobile(browser, base):
         grade_button(page, 'intermediate').tap()
         assert_difficulty(page, 'intermediate')
         expect(choice(page, LONG_DRAGON)).to_have_count(0)
-        grade_button(page, 'all').tap()
+        grade_button(page, 'intermediate').tap()
         assert_difficulty(page, 'all')
         choice(page, LILAC).tap()
         assert_selected(page, LILAC, '紫丁香')
@@ -467,6 +480,7 @@ def check_fallback(browser, base):
             const frame = canvas.getContext('2d')?.getImageData(0, 0, width, height);
             return frame?.data.some((value, i) => i % 4 === 3 && value > 0);
         }''')
+        assert_lifts_toggle(page)
         marked = choice(page, LONG_DRAGON)
         badge = marked.locator('.piste-badge')
         expect(badge).to_have_text('已滑过')
@@ -514,7 +528,7 @@ def check_fallback(browser, base):
         assert_same_canvas(page, canvas)
         filtered = ink_pixels()
         assert baseline[0] > 30 and filtered[0] == 0 and filtered[1] > 4 and filtered[2] > 4, (baseline, filtered)
-        grade_button(page, 'all').click()
+        grade_button(page, 'easy').click()
         assert_difficulty(page, 'all')
         assert_selected(page, PEONY, '芍药花')
     print('PASS · WebGL-disabled 2D fallback, grade-filtered canvas ink, skied dashes, persistent progress clear/undo', flush=True)

@@ -5,6 +5,7 @@ export const mapRouteSide=route=>route.catalogResort||route.resort;
 export const mapResortColors={wanlong:'#e8a796',genting:'#7fc5ce'};
 export const mapTrailColors={easy:'#489e61',intermediate:'#478bc9',advanced:'#cb6959',expert:'#9065a3'};
 export const mapSkiedStyle={edge:'#f4fcff',line:'#004c48',dash:'#d9fff0'};
+export const mapLiftInk='#456080';
 export const mapDifficultyMatches=(route,grade)=>grade==='all'||route.difficulty===grade;
 export function skiedMapPiste(progress,route){
   const {ridden,total}=progress?.forRoute(route)||{};
@@ -51,6 +52,34 @@ export function mapResortPeaks(data,pistes=mapPistes(data)){
   }
   for(const {resort,x,z,kind} of data.landmarks)if(kind==='summit')compare(resort,x,z);
   return [...peaks.values()];
+}
+
+export function mapLiftMarkers(data){
+  return data.lifts.flatMap(lift=>{
+    const points=lift.points;
+    if(points.length<2)return [];
+    const lengths=points.slice(1).map((b,i)=>Math.hypot(b[0]-points[i][0],b[1]-points[i][1]));
+    const length=lengths.reduce((a,b)=>a+b,0);
+    if(!length)return [];
+    let left=length*.5,i=0;
+    while(left>lengths[i])left-=lengths[i++];
+    const [a,b]=[points[i],points[i+1]],p=left/lengths[i];
+    return [{id:'lift-'+lift.id,name:lift.name,x:a[0]+(b[0]-a[0])*p,z:a[1]+(b[1]-a[1])*p,length}];
+  }).sort((a,b)=>b.length-a.length);
+}
+
+// Keep symbols apart at the initial fit. More lifts appear as the map zooms.
+export function placeMapLiftPins(markers,peaks,width,height,isVisible=()=>true){
+  const shown=[];
+  return markers.map(mark=>{
+    const {x,y,z}=mark;
+    const top=x<140?73:x>width-55?49:19;
+    const visible=x>=14&&x<=width-14&&y>=top&&y<=height-46&&
+      !peaks.some(p=>p.visible&&Math.abs(x-p.x-p.offset)<32&&y>p.y-35&&y<p.y+13)&&
+      !shown.some(p=>Math.hypot(x-p.x,y-p.y)<25)&&isVisible(x,y,z);
+    if(visible)shown.push(mark);
+    return {...mark,visible,offset:0};
+  });
 }
 
 // Shared by both renderers. Dragging, pinching, a missed tap, or tapping a

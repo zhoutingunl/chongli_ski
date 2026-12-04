@@ -1,6 +1,6 @@
 import {clamp,resortName} from './mountain.js';
 import {resortBuildingPlaces} from './resort-buildings.js';
-import {mapDifficultyMatches,mapEventScope,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,skiedMapPiste} from './piste-map-data.js';
+import {mapDifficultyMatches,mapEventScope,mapLiftInk,mapLiftMarkers,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,placeMapLiftPins,skiedMapPiste} from './piste-map-data.js';
 import {pointerPoint} from './pointer-space.js';
 
 import {label as translated,t} from './language.js';
@@ -37,6 +37,7 @@ export class TrailMap {
     this.pistes=mini?[]:mapPistes(data);this.difficulty='all';
     this.taps=mapTapHandler(onPick,onOpen);this.onHover=onHover;
     this.onLandmarks=onLandmarks;this.peaks=onLandmarks?mapResortPeaks(data,this.pistes):[];
+    this.liftPins=onLandmarks?mapLiftMarkers(data):[];this.liftsVisible=true;
     this.controls=mapEventScope(canvas);
     this.box=pisteBounds(data);
     this.buildingPlaces=mini?[]:resortBuildingPlaces(data.buildings);
@@ -88,6 +89,7 @@ export class TrailMap {
     });
   }
   destroy(){this.observer.disconnect();this.controls.clear();}
+  showLifts(on){this.liftsVisible=on;this.draw();}
   changeZoom(factor){this.taps.reset();this.zoom=clamp(this.zoom*factor,0.85,4.5);this.draw();}
   reset(){this.taps.reset();this.zoom=1;this.panX=this.panZ=0;this.draw();}
   select(route,position,grade=this.difficulty){
@@ -154,8 +156,10 @@ export class TrailMap {
         c.stroke();
       }
     }else{
-      c.strokeStyle='rgba(85,111,145,.35)';c.lineWidth=.9;c.setLineDash([3,4]);c.beginPath();
-      for(const l of this.data.lifts)line(l.points);c.stroke();c.setLineDash([]);
+      if(this.liftsVisible){
+        c.strokeStyle=mapLiftInk;c.lineWidth=1;c.setLineDash([3,4]);c.beginPath();
+        for(const l of this.data.lifts)line(l.points);c.stroke();c.setLineDash([]);
+      }
       const pistes=this.drawPistes(c,line);
       this.projected=pistes.visible.map(({route,points})=>({route,points:points.map(([x,z])=>({x:px(x),y:pz(z)}))}));
       endpoints=pistes.endpoints;
@@ -165,11 +169,16 @@ export class TrailMap {
     }
     const occupied=[];
     // The overlay displays elevation badges; the canvas still labels resort facilities.
-    this.onLandmarks?.(this.peaks.map(({id,x,z})=>{
+    if(this.onLandmarks){
+      const peaks=this.peaks.map(({id,x,z})=>{
       const a=px(x),b=pz(z),visible=a>34&&a<w-34&&b>25&&b<h-36;
       if(visible)occupied.push([a-28,b-25,a+28,b+4]);
       return {id,x:a,y:b,visible,offset:0};
-    }));
+      });
+      const lifts=this.liftsVisible?placeMapLiftPins(this.liftPins.map(({id,x,z})=>({id,x:px(x),y:pz(z)})),peaks,w,h):
+        this.liftPins.map(({id})=>({id,visible:false}));
+      this.onLandmarks([...peaks,...lifts]);
+    }
     const points=this.data.landmarks.filter(l=>l.kind==='hall'||(!mini&&l.kind==='lodge'));
     for(const l of points){
       const x=px(l.x),z=pz(l.z),base=l.kind==='hall';

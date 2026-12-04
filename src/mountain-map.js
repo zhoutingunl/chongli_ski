@@ -5,7 +5,7 @@ import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
 import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
 import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
 import {clamp} from './mountain.js';
-import {mapDifficultyMatches,mapEventScope,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,sampleMapPath,skiedMapPiste} from './piste-map-data.js';
+import {mapDifficultyMatches,mapEventScope,mapLiftInk,mapLiftMarkers,mapPistes,mapResortPeaks,mapSelectionPaths,mapSkiedStyle,mapTapHandler,mapTrailColors,nearestMapPiste,placeMapLiftPins,sampleMapPath,skiedMapPiste} from './piste-map-data.js';
 import {addSnowToys,buildSnowIsland} from './mountain-map-snow.js';
 import {pointerPoint} from './pointer-space.js';
 
@@ -51,7 +51,7 @@ export function createMountainMap(canvas,data,progress,options){
   const controls=mapEventScope(canvas),{listen}=controls;
   const pointers=new Map();
   let width=0,height=0,dpr=0,raf=0,zoom=1,yaw=initialYaw,pitch=initialPitch;
-  let island,pisteModels=[],visibleModels=[],landmarks=[],projected=null,selection,position,hovered,overlay,hoverLine;
+  let island,pisteModels=[],visibleModels=[],landmarks=[],liftPins=[],liftLayer,projected=null,selection,position,hovered,overlay,hoverLine;
   let difficulty='all',closed=false,gestureMoved=false,observer,inkLayers,markKey,markDashes,selectedCore,selectedDash;
 
   function dashMaterial(){
@@ -75,13 +75,15 @@ export function createMountainMap(canvas,data,progress,options){
     });
     visibleModels=pisteModels;
     landmarks=mapResortPeaks(data,pistes).map(p=>({id:p.id,world:island.point(p.x,p.z,.075)}));
+    liftPins=mapLiftMarkers(data).map(p=>({id:p.id,world:island.point(p.x,p.z,.066)}));
+    liftLayer=new T.Group();island.group.add(liftLayer);
     function addLift(lift){
       const ends=[lift.points[0],lift.points.at(-1)],wire=sampleMapPath(lift.points,27).map(([x,z])=>island.point(x,z,.047));
-      const posts=new T.LineDashedMaterial({color:'#556f91',dashSize:.037,gapSize:.028,transparent:true,opacity:.62});
-      const cable=new T.Line(new T.BufferGeometry().setFromPoints(wire),posts);cable.computeLineDistances();island.group.add(cable);
+      const posts=new T.LineDashedMaterial({color:mapLiftInk,dashSize:.037,gapSize:.028,transparent:true,opacity:.80});
+      const cable=new T.Line(new T.BufferGeometry().setFromPoints(wire),posts);cable.computeLineDistances();liftLayer.add(cable);
       const geometry=new T.CylinderGeometry(.019,.023,.08,8),material=new T.MeshStandardMaterial({color:'#8594b4'});
       for(const [x,z] of ends){
-        const pin=new T.Mesh(geometry,material);pin.position.copy(island.point(x,z,.032));island.group.add(pin);
+        const pin=new T.Mesh(geometry,material);pin.position.copy(island.point(x,z,.032));liftLayer.add(pin);
       }
     }
     for(const lift of data.lifts)addLift(lift);
@@ -163,7 +165,9 @@ export function createMountainMap(canvas,data,progress,options){
       if(a?.visible&&b?.visible&&Math.abs(a.x-b.x)<70&&Math.abs(a.y-b.y)<23){
         (a.x<b.x?a:b).offset=-34;(a.x<b.x?b:a).offset=34;
       }
-      onLandmarks(peaks);
+      const lifts=liftLayer.visible?placeMapLiftPins(liftPins.map(({id,world})=>({id,...projectPoint(world)})),peaks,width,height,unobstructed):
+        liftPins.map(({id})=>({id,visible:false}));
+      onLandmarks([...peaks,...lifts]);
     }
   }
   function projectPoint(p){
@@ -232,6 +236,7 @@ export function createMountainMap(canvas,data,progress,options){
     paintSelection();draw();
   }
   function reset(){taps.reset();yaw=initialYaw;pitch=initialPitch;zoom=1;projected=null;setHover(null);draw();}
+  function showLifts(on){liftLayer.visible=on;draw();}
   function changeZoom(factor){taps.reset();zoom=clamp(zoom*factor,.75,4.5);projected=null;setHover(null);draw();}
   function orbit(dx,dy){
     taps.reset();
@@ -290,5 +295,5 @@ export function createMountainMap(canvas,data,progress,options){
   try{
     mountIsland();observer=new ResizeObserver(draw);observer.observe(canvas);render();
   }catch(error){destroy();throw error;}
-  return {draw,select,changeZoom,reset,destroy,project,hitTest};
+  return {draw,select,showLifts,changeZoom,reset,destroy,project,hitTest};
 }

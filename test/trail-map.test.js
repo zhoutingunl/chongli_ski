@@ -4,9 +4,18 @@ import {readFileSync} from 'node:fs';
 import {Raycaster,Vector3} from 'three';
 import {namedTrailhead,prepareMountain} from '../src/mountain.js';
 import {buildSnowIsland} from '../src/mountain-map-snow.js';
-import {mapDifficultyMatches,mapElevationScale,mapEventScope,mapPistes,mapResortPeaks,mapRouteSide,mapSelectionPaths,mapTapHandler,mapTerrainPoints,nearestMapPiste,sampleMapPath,skiedMapPiste} from '../src/piste-map-data.js';
+import {mapDifficultyMatches,mapElevationScale,mapEventScope,mapLiftMarkers,mapPistes,mapResortPeaks,mapRouteSide,mapSelectionPaths,mapTapHandler,mapTerrainPoints,nearestMapPiste,placeMapLiftPins,sampleMapPath,skiedMapPiste} from '../src/piste-map-data.js';
 
 const data=prepareMountain(JSON.parse(readFileSync(new URL('../public/assets/geo/mountain.json',import.meta.url),'utf8')));
+
+test('索道图标按实测线路的长度中点布置，避开海拔牌和彼此重叠',()=>{
+  assert.equal(mapLiftMarkers(data).length,data.lifts.length);
+  const [lift]=mapLiftMarkers({lifts:[{id:'corner',name:'转角索道',points:[[0,0],[2,0],[2,18]]}]});
+  assert.deepEqual(lift,{id:'lift-corner',name:'转角索道',x:2,z:8,length:20});
+  const marks=[{id:'open',x:160,y:100},{id:'close',x:170,y:100},{id:'peak',x:210,y:80},{id:'border',x:4,y:100}];
+  const placed=placeMapLiftPins(marks,[{x:210,y:100,offset:0,visible:true}],300,200);
+  assert.deepEqual(placed.filter(p=>p.visible).map(p=>p.id),['open']);
+});
 
 test('万龙与云顶的公众雪道均可直接选点，共用滑出段不作为道口选区',()=>{
   const byId=new Map(mapPistes(data).map(p=>[p.route.id,p]));

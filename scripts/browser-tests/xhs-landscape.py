@@ -270,7 +270,7 @@ def check_map(page, cdp, mode, sideways, target):
     expect(another).to_have_attribute('aria-pressed', 'true')
     expect(page.locator(f'.route-choice .route-dot:not(.grade-{active})')).to_have_count(0)
     expect(selected).to_have_count(0)
-    page.locator(f'{legend}[data-value=all]').tap()
+    another.tap()
     expect(page.locator('.map-selected-name')).to_have_text(name)
     page.locator(CLOSE).tap()
     expect(page.locator('#overlay')).to_be_hidden()
