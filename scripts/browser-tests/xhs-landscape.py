@@ -364,14 +364,19 @@ def check_config_sheets(page, out=None):
     close=panel.locator('[data-act=close-panel]')
 
     page.locator('#home-rider').tap()
-    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 13)
+    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 19)
     tap_without_scroll(page, panel.locator('[data-choice=gear][data-value=board]'))
     expect(panel.locator('[data-choice=gear][data-value=board]')).to_have_attribute('aria-pressed','true')
     tap_without_scroll(page, panel.locator('[data-choice=gender][data-value=girl]'))
-    last=panel.locator('[data-choice=color]').last
+    palette=panel.locator('[data-choice=color]')
+    assert all(not text.strip() for text in palette.all_text_contents())
+    last=palette.last
     tap_without_scroll(page, last)
     expect(last).to_have_attribute('aria-pressed','true')
-    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 13)
+    portrait=panel.locator('[data-preview=girl] .fitting-model')
+    assert portrait.evaluate('async el => {const image=new Image(); image.src=el.style.backgroundImage.slice(5,-2); await image.decode(); return image.naturalWidth===924 && image.naturalHeight===1320 && el.style.backgroundSize==="1200% 1200%" && el.style.backgroundPosition.startsWith("100%");}')
+
+    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 19)
     if out: page.screenshot(path=out/'wardrobe.png')
     tap_without_scroll(page, close)
 
@@ -379,6 +384,7 @@ def check_config_sheets(page, out=None):
     assert_first_screen(panel, '[data-choice=companionId], [data-act=close-panel]', 6)
     tap_without_scroll(page, panel.locator('[data-choice=companionId][data-value=bengal]'))
     expect(panel.locator('[data-choice=companionId][data-value=bengal]')).to_have_attribute('aria-pressed','true')
+    expect(page.locator('#toast.show')).to_have_count(0)
     if out: page.screenshot(path=out/'companion.png')
     tap_without_scroll(page, close)
 
@@ -386,12 +392,12 @@ def check_config_sheets(page, out=None):
     assert_first_screen(panel, '[data-choice=time], [data-choice=weather], [data-choice=artEnabled], [data-act=close-panel]', 16)
     tap_without_scroll(page, panel.locator('[data-choice=artEnabled][data-value=on]'))
     assert_first_screen(panel, '[data-choice=artScene]', 7)
+    expect(panel.locator('[data-choice=artScene][data-value=woodblock]')).to_have_text('浮世雪国')
+    expect(page.locator('#toast.show')).to_have_count(0)
     scene=panel.locator('[data-choice=artScene][data-value=ink]')
     tap_without_scroll(page, scene)
     expect(scene).to_have_attribute('aria-pressed','true')
-    if out:
-        expect(page.locator('#toast.show')).to_have_count(0)
-        page.screenshot(path=out/'environment.png')
+    if out: page.screenshot(path=out/'environment.png')
     tap_without_scroll(page, close)
 
 

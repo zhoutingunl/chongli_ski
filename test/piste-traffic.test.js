@@ -176,7 +176,16 @@ test('同趟多人交汇时，金龙、长龙及云顶实测路线自动超越�
     assert.equal(sim.feedback.skier,0);
   }
 });
-test('每位角色六套互异配色并保留已有五个存档键',()=>{
-  assert.equal(colourKeys.length,6);assert.deepEqual(colourKeys.slice(0,5),['#aa5536','#ba9041','#597b78','#476d91','#c5c3b6']);
-  for(const role of riderRoles)assert.equal(new Set(colourKeys.map(key=>outfitFor(role,key).coat)).size,6);
+test('每位角色十二套互异配色并保留已有六个存档键',()=>{
+  assert.deepEqual(colourKeys.slice(0,6),['#aa5536','#ba9041','#597b78','#476d91','#c5c3b6','#85447c']);
+  assert.equal(colourKeys.length,12);
+  assert.equal(new Set(colourKeys).size,12);
+  for(const role of riderRoles){
+    const looks=colourKeys.map(key=>outfitFor(role,key));
+    assert.equal(new Set(looks.map(look=>look.coat)).size,12);
+    for(const look of looks){
+      assert.ok(look.colour&&look.englishColour);
+      for(const field of ['coat','accent','pants','helmet'])assert.match(look[field],/^#[0-9a-f]{6}$/);
+    }
+  }
 });

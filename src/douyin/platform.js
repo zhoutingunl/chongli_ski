@@ -40,7 +40,7 @@ export function loadForestImage(url){
     image.src=url;
   });
 }
-export const engagementAvailable=()=>false,authorHintAvailable=()=>false;
+export const engagementAvailable=()=>false;
 export const publicRank=async()=>null,publicRanks=async()=>null,submitRankScore=async()=>null;
 export const cloudRead=async()=>null,cloudWrite=async()=>null;
 export function gameVibration(){}

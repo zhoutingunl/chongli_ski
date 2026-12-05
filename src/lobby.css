@@ -82,8 +82,8 @@
 .kit-portrait .fitting-model { width: 100%; }
 .kit-details { min-width: 0; line-height: 1.25; }
 .kit-details strong { display: block; font-size: 17px; font-weight: 580; }
-#kit-colour { display: flex; align-items: center; gap: 6px; margin-top: 5px; color: #ccd4d3; font-size: 13px; }
-#kit-colour::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1px solid #f1f4ed66; background: linear-gradient(128deg,var(--coat) 58%,var(--accent) 59%); }
+.kit-outfit{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px}
+#kit-colour{width:22px;height:13px;flex:none;border-radius:3px;border:1px solid #f1f4ed66;background:var(--colour-split)}
 .kit-change { display: flex; align-items: center; gap: 5px; color: var(--brass); font-size: 14px; white-space: nowrap; margin-left: auto; }
 .kit-change b { font: 20px/1 Georgia,serif; }
 .kit-trigger:hover .kit-change, .lobby-links button:hover { color: #ffe3a9; text-decoration: underline; text-underline-offset: 4px; }
@@ -124,7 +124,6 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
   .kit-trigger { gap: 8px; }
   .kit-portrait { width: 32px; height: 39px; }
   .kit-details strong { font-size: 15px; }
-  #kit-colour { font-size: 12px; margin-top: 3px; }
   .depart-summit { min-height: 50px; font-size: 19px; }
   .lobby-footer { min-height: 49px; }
   .lobby-links { width: 100%; justify-content: space-between; gap: 5px; }
@@ -163,7 +162,6 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
   #resort-choices button { min-height: 37px; font-size: 15px; gap: 6px; }
   .kit-portrait { width: 28px; height: 33px; }
   .kit-details strong { font-size: 14px; }
-  #kit-colour { font-size: 12px; margin-top: 2px; }
   .kit-change { font-size: 13px; }
   .depart-summit { min-height: 40px; font-size: 18px; }
   .depart-summit svg { width: 22px; height: 22px; }

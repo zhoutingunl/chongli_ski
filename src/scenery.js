@@ -16,7 +16,7 @@ export const scenery=[
   scene('cloudsea',natural,'云海穿行','Through the cloud sea','evening','clear','云层在海拔 1,830–1,870 米。山顶俯看，滑过玉龙道时穿云。','Look down from the ridge, then cross the 1,830–1,870 m cloud deck on Jade Dragon.'),
   scene('cloudbreak',natural,'云隙光','Cloudbreak','day','clear','看云隙投下的光斑沿坡移动，远近林带随之明暗。','Watch breaks in the clouds send moving pools of light across the snow and trees.'),
   scene('starry',art,'梵高星空','Painted starry night','night','clear','树梢卷向一侧；钴蓝笔触从雪坡延伸到旋转的星空。','Curled boughs and cobalt strokes on the piste echo the swirls around the stars.','stars'),
-  scene('woodblock',art,'浮世绘雪国','Snow-country woodcut','day','light','看分色的山坡、深蓝松枝和山脊上的细墨边。','Look for printed colour blocks, indigo branches and fine ridge rims.'),
+  scene('woodblock',art,'浮世雪国','Snow-country woodcut','day','light','看分色的山坡、深蓝松枝和山脊上的细墨边。','Look for printed colour blocks, indigo branches and fine ridge rims.'),
   scene('galaxy',art,'星河之下','Beneath the Milky Way','night','clear','抬头沿星河寻找明亮星云和中间断续的暗尘带。','Trace the luminous galactic arm and its broken dark dust lane.','galaxy'),
   scene('mineral',art,'千里江山','Blue-green mountains','evening','clear','脚下仍是白雪，远坡由石绿过渡到石青，向阳脊略带赭金。','White foreground snow gives way to malachite, azurite and ochre ridges.'),
   scene('dust',natural,'钻石尘','Diamond dust','day','clear','在阳光侧面看悬浮冰晶，停在山顶也能看到。','Face across the sun to see drifting ice crystals, even at a standstill.','crystals'),

@@ -18,7 +18,6 @@ const writes = new Map();
 let version,onStorageIssue,browserPreview=false;
 
 const sdk = () => window.xhs?.miniTool;
-export const authorHintAvailable=()=>!browserPreview&&!!sdk();
 const launchInfo = () => window.xhs?.launchOptions?.miniToolEnv;
 const allows = (minimum, ...methods) => version >= minimum &&
   methods.every(name => typeof sdk()?.[name] === 'function');

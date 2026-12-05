@@ -12,7 +12,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-CELL = (224, 320)
+CELL = (154, 220)
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -86,7 +86,7 @@ try:
         gears=() if "--pets-only" in sys.argv else ("ski",) if "--ski-only" in sys.argv else ("ski","board")
         for gear in gears:
             target = art / f"fitting-{gear}.webp"
-            only_boy = "--new-riders" in sys.argv and target.exists() and Image.open(target).height == CELL[1]*len(roles)*3
+            only_boy = "--new-riders" in sys.argv and target.exists() and Image.open(target).size == (CELL[0]*len(keys), CELL[1]*len(roles)*3)
             sheet = (Image.open(target).convert("RGBA") if only_boy else
                      Image.new("RGBA", (CELL[0]*len(keys), CELL[1]*len(roles)*3)))
             for y, role in enumerate(roles):

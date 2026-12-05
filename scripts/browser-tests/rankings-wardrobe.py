@@ -1,4 +1,4 @@
-"""Verify automatic package leaderboards, the restored fitting room and container-only author hint."""
+"""Verify automatic package leaderboards, colour-only wardrobe and no misleading native author hint."""
 import argparse
 import tempfile
 from pathlib import Path
@@ -182,37 +182,37 @@ def check_native(browser,origin,out):
     assert panel.locator('[data-preview][data-kind=rider]').count()==4
     assert panel.locator('.wardrobe-stage,[data-choice=headwear],[data-choice=portraitFocus]').count()==0
     assert panel.locator('[data-choice=gear]').count()==2
-    assert panel.locator('[data-choice=color]').count()==6
+    assert panel.locator('[data-choice=color]').count()==12
     page.screenshot(path=out/'wardrobe-restored.png')
     male=panel.locator('[data-preview=male]')
     male.press('ArrowLeft')
     male.locator('canvas').wait_for(timeout=25000)
     page.screenshot(path=out/'wardrobe-restored-rotated.png')
     choose('gear','ski')
-    choose('color','#aa5536')
+    choose('color','#164f9c')
     saved=page.evaluate("JSON.parse(localStorage.getItem('native:ridgeline.preferences.v1'))")
-    assert saved['gear']=='ski' and saved['color']=='#aa5536'
+    assert saved['gear']=='ski' and saved['color']=='#164f9c'
     assert 'headwear' not in saved and 'headwearColour' not in saved
     close()
     open_home('environment')
     choose('artEnabled','on')
     assert panel.locator('[data-choice=artScene]').count()>0
-    toast=page.locator('#toast.show')
-    page.wait_for_function("document.querySelector('#toast.show')?.textContent.includes('可以先关注作者')",timeout=5000)
-    page.screenshot(path=out/'native-author-hint.png')
+    assert panel.locator('[data-choice=artScene][data-value=woodblock]').inner_text()=='浮世雪国'
+    assert '关注' not in page.locator('#toast').text_content()
+    page.screenshot(path=out/'native-art-styles.png')
     close()
     page.locator('#home-companion:enabled').tap()
     choose('companionId','husky')
     assert panel.locator('[data-value=husky][aria-pressed=true]').count()==1
-    assert '可以先关注作者' in toast.text_content()
+    assert '关注' not in page.locator('#toast').text_content()
     close()
     page.reload()
     page.locator('#home-rider:enabled').tap()
     assert panel.locator('[data-choice=gear][aria-pressed=true]').get_attribute('data-value')=='ski'
-    assert panel.locator('[data-choice=color][aria-pressed=true]').get_attribute('data-value')=='#aa5536'
+    assert panel.locator('[data-choice=color][aria-pressed=true]').get_attribute('data-value')=='#164f9c'
     assert not errors,errors
     page.close()
-    print('PASS packaged read-only leaderboards, finish-only scores, denied permission, fitting room and native hints',flush=True)
+    print('PASS packaged read-only leaderboards, finish-only scores, denied permission, fitting room and native art styles without an author hint',flush=True)
 
 def check_preview(browser,html):
     page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)

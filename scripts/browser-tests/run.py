@@ -51,10 +51,11 @@ def check_lobby(browser, base):
             panel.locator('[data-choice=gear][data-value=board]').click()
             swatches = panel.locator('[data-choice=color]')
             rows = swatches.evaluate_all('buttons=>buttons.map(b=>Math.round(b.getBoundingClientRect().top))')
-            palette_rows = 1 if width > height and width >= 620 else 2
-            assert len(rows) == 6 and len(set(rows)) == palette_rows, (width, height, rows)
+            palette_rows = 1 if width > height and width >= 580 else 2
+            assert len(rows) == 12 and len(set(rows)) == palette_rows, (width, height, rows)
             colour = swatches.last
             name = colour.get_attribute('aria-label')
+            assert colour.inner_text() == ''
             colour.click()
             portrait=panel.locator('[data-preview=girl]')
             assert portrait.locator('.portrait-render').count()==1
@@ -63,7 +64,8 @@ def check_lobby(browser, base):
             page.reload()
             summary = page.locator('#kit-rider')
             page.wait_for_function("document.getElementById('kit-rider')?.textContent.includes('女孩')")
-            assert summary.inner_text() == '女孩 · 单板' and page.locator('#kit-colour').inner_text() == name
+            assert summary.inner_text() == '女孩 · 单板' and page.locator('#kit-colour').inner_text() == ''
+            assert name in page.locator('#home-rider').get_attribute('aria-label')
             assert page.locator('#resort-choices [aria-pressed=true]').get_attribute('data-value') == 'genting'
             if width == 393:
                 for action, inside in [('map', '.map-regions'), ('help', '.controls-guide')]:

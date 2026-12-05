@@ -35,7 +35,6 @@ export async function loadForestImage(url) {
 }
 
 export const engagementAvailable = () => false;
-export const authorHintAvailable = () => false;
 export const publicRank = async () => null;
 export const publicRanks = async () => null;
 export const submitRankScore = async () => null;

@@ -20,7 +20,7 @@ import {baseDirections} from './base-guide.js';
 import {createPisteProgress,readPisteMarks} from './piste-progress.js';
 import {MountainSound} from './sound.js';
 import {MountainMusic,tracks,musicFor} from './music.js';
-import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,engagementAvailable,cloudRead,cloudWrite,gameVibration,authorHintAvailable} from './platform.js';
+import {TiltSteering,isMiniTool,motionSupported,initializePlatform,read,store,fullscreen,engagementAvailable,cloudRead,cloudWrite,gameVibration} from './platform.js';
 import {createMountainClimate,timeOptions,weatherOptions} from './environment.js';
 import {setLanguage,t,label} from './language.js';
 import {heading,button,choice,seg,row,settingsPanel,environmentPanel,controlsPanel} from './settings.js';
@@ -103,9 +103,6 @@ const resort=id=>label(resortName(id));
 const tick='<span class="tick">'+glyph('check',14)+'</span>';
 const tilt=new TiltSteering(updateInputs,reason=>announce(reason==='denied'?t('体感权限未开启，可拖动雪面转弯。','Motion access was declined. Drag the snow to steer.'):t('当前未收到倾斜信号，可拖动雪面转弯。','No tilt signal yet. Drag the snow to steer.')));
 function announce(message,ms=2700){const el=$('#toast');el.textContent=message;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),ms);}
-function authorHint(){
-  if(authorHintAvailable())announce(t('可以先关注作者。点右上角「···」，再点作者旁的「关注」。','You can follow the creator from the top-right menu.'),4600);
-}
 function refreshMusic(){
   const mode=screen;
   music.configure(prefs.music, prefs.volume,prefs.followMusic?musicFor(mode,world?.conditions,world?.sim):prefs.track);
@@ -133,17 +130,20 @@ function switchCamera(view){
   world?.cameraChanged();showCameraMode();save();if(watching())hudVisible(true);
 }
 const fittingAtlas=gear=>import.meta.env.BASE_URL+'assets/art/fitting-'+gear+'.webp';
-function outfitName(look){return t(look.name,look.english);}
+const colourLabel=(index,look)=>t('配色 '+(index+1)+' · '+look.colour,'Colour '+(index+1)+' · '+look.englishColour);
 function swatches(){
-  return colourKeys.map(id=>{
-    const look=outfitFor(prefs.gender,id),name=outfitName(look);
-    return '<button class="swatch outfit-chip" aria-label="'+name+'" title="'+name+'" data-choice="color" data-value="'+id+'" aria-pressed="'+(prefs.color===id)+'" style="--coat:'+look.coat+';--accent:'+look.accent+';--trousers:'+look.pants+'"><span>'+name+'</span></button>';
+  return colourKeys.map((id,index)=>{
+    const look=outfitFor(prefs.gender,id);
+    return '<button class="outfit-chip" aria-label="'+colourLabel(index,look)+'" data-choice="color" data-value="'+id+
+      '" aria-pressed="'+(prefs.color===id)+'" style="--coat:'+look.coat+';--accent:'+look.accent+';--trousers:'+look.pants+'">'+glyph('check',15)+'</button>';
   }).join('');
 }
 const riderColour=role=>role===prefs.gender?prefs.color:fittingColour(role,prefs.outfits);
 function modelStyle(role,angle=0){
   const x=colourKeys.indexOf(riderColour(role)),y=riderRoles.indexOf(role)*3+angle;
-  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-position:'+(100*x/(colourKeys.length-1))+'% '+(y*100/11)+'%';
+  const rows=riderRoles.length*3;
+  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-size:'+100*colourKeys.length+'% '+100*rows+
+    '%;background-position:'+(100*x/(colourKeys.length-1))+'% '+(y*100/(rows-1))+'%';
 }
 const petAtlas=import.meta.env.BASE_URL+'assets/art/fitting-pets.webp';
 function petStyle(id,angle=2){
@@ -153,11 +153,10 @@ const gearName=()=>label(avatarGear(prefs)==='board'?'单板':'双板');
 const companionName=id=>{const c=companionFor(id);return c?t(c.name,c.english):t('无伴跑','No companion');};
 function showHomeRider(){
   const home=$('#home-rider'),look=outfitFor(prefs.gender,prefs.color);
-  const role=label(setupOptions.gender.find(([id])=>id===prefs.gender)[1]),gear=gearName(),detail=outfitName(look);
+  const role=label(setupOptions.gender.find(([id])=>id===prefs.gender)[1]),gear=gearName(),detail=colourLabel(colourKeys.indexOf(prefs.color),look);
   home.querySelector('.fitting-model').setAttribute('style',modelStyle(prefs.gender));
   $('#kit-rider').textContent=role+' · '+gear;
-  $('#kit-colour').textContent=detail;
-  home.style.setProperty('--coat',look.coat);home.style.setProperty('--accent',look.accent);
+  home.style.setProperty('--coat',look.coat);home.style.setProperty('--accent',look.accent);home.style.setProperty('--trousers',look.pants);
   home.setAttribute('aria-label',t('换装，','Change outfit, ')+role+' · '+gear+' · '+detail);
 }
 function showHomeCompanion(){
@@ -864,7 +863,6 @@ function setChoice(kind,v,fromMap=false){
   }
   if(kind==='companionId'){
     if(v!=='off'&&!companionFor(v))return;
-    if(v!=='off'&&prefs.companionId!==v)authorHint();
     prefs.companionId=v==='off'?null:v;
     if(prefs.companionId&&['first','tips'].includes(prefs.view)){
       prefs.view=prefs.outsideView='follow';world?.cameraChanged();
@@ -886,7 +884,7 @@ function setChoice(kind,v,fromMap=false){
     homeChoices();
   }
   else if(kind==='artEnabled'||kind==='artScene'){
-    if(kind==='artEnabled'){if(v==='on'&&!prefs.artEnabled)authorHint();prefs.artEnabled=v==='on';}
+    if(kind==='artEnabled')prefs.artEnabled=v==='on';
     else if(v==='auto'||artScenes.some(s=>s.id===v))prefs.artScene=v;
     world?.environment();refreshMusic();
   }
