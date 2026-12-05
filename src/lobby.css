@@ -54,9 +54,6 @@
   letter-spacing: .025em;
 }
 #lobby-title span { display: inline-block; margin: 0 .27em .25em; vertical-align: middle; color: var(--brass); font: .38em Georgia,serif; }
-.lobby-english { color: #f2e9d3; font: italic clamp(21px,2.4vw,38px)/1.24 Georgia,serif; letter-spacing: .018em; }
-.lobby-english i { font-size: .82em; opacity: .8; }
-#lobby-intro { margin-top: clamp(13px,2.6vh,30px); font-size: clamp(14px,1.23vw,20px); letter-spacing: .07em; }
 .departure-panel {
   position: relative;
   display: grid;
@@ -120,8 +117,6 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
   #lobby-title { font-size: clamp(50px,13.8vw,87px); margin-top: 5px; }
   #lobby-place { font-size: 12px; }
   #lobby-place::before { width: 26px; }
-  .lobby-english { font-size: clamp(20px,5.25vw,26px); }
-  #lobby-intro { font-size: 14px; margin-top: 12px; letter-spacing: .03em; }
   .departure-panel { grid-template-columns: 1fr; padding: 15px 16px; gap: 13px; }
   .departure-resort, .departure-kit { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 13px; align-items: center; }
   .departure-field { margin: 0; font-size: 13px; letter-spacing: .04em; }
@@ -160,8 +155,6 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
   #lobby-place { font-size: 12px; }
   #lobby-title { margin: 4px 0; font-size: clamp(38px,14vh,64px); line-height: 1.08; }
   html[lang=en] #lobby-title { font-size: clamp(27px,4.2vw,43px); }
-  .lobby-english { font-size: clamp(16px,4vh,21px); }
-  #lobby-intro { display: none; }
   .departure-panel { grid-template-columns: 1fr; gap: 4px; padding: 7px 10px 9px; border-radius: 8px; }
   .departure-resort, .departure-kit { display: grid; grid-template-columns: 55px minmax(0,1fr); align-items: center; gap: 7px; }
   .departure-kit { padding: 3px 0 0; border-left: none; border-top: 1px solid #e5e9dd29; }
@@ -181,7 +174,7 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
   #lobby-elevation { display: none; }
 }
 @media (max-height:320px) and (orientation:landscape) {
-  #lobby-place, .lobby-english, #lobby-name small { display: none; }
+  #lobby-place, #lobby-name small { display: none; }
   #lobby-title { font-size: 36px; }
 }
 @media (max-height:285px) and (max-width:1040px) and (orientation:landscape) {
@@ -266,7 +259,6 @@ html[lang=en] #lobby-title { font-size: clamp(42px,7vw,110px); }
 .ski-board{--board-ink:#eaf2f3;--board-cold:#a8bbc8;--board-line:#8298a64d;--board-gold:#edc787;color:var(--board-ink);max-width:900px}
 .ski-board-head{display:flex;align-items:center;position:relative;justify-content:space-between;min-height:75px;overflow:hidden;border-bottom:1px solid var(--board-line);padding:4px 0 12px}
 .ski-board-head h2{font:500 clamp(30px,4vw,53px)/1.06 var(--serif);letter-spacing:.04em;margin:0 0 5px}
-.ski-board-head p{margin:0;color:var(--board-cold);font:13px/1.4 var(--sans)}
 .ski-board-head>svg{position:absolute;right:50px;bottom:-5px;width:37%;max-width:186px;height:72px;color:#d7c3937a;pointer-events:none}
 .ski-board-head .icon-disc{width:36px;height:36px;flex-shrink:0}
 .ski-board-tabs{display:grid;grid-template-columns:1fr 1fr;gap:5px 8px;margin:14px 0 10px}

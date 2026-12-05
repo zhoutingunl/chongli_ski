@@ -90,7 +90,6 @@ try{
     .replace('<title>山脊之间 · 万龙与云顶滑雪</title>','<title>山脊之间</title>')
     .replace('<span id="lobby-name">山脊之间<small>RIDGELINE</small></span>','<span id="lobby-name">崇礼滑雪</span>')
     .replace('<h1 id="lobby-title">万龙<span>·</span>云顶</h1>','<h1 id="lobby-title">山脊之间</h1>')
-    .replace(/<p class="lobby-english"[^>]*>.*?<\/p>/,'<p class="lobby-english" hidden></p>')
     .replace('<span>KM / H</span>','<span>公里／小时</span>')
     .replace('<section id="overlay" hidden','<section id="overlay" class="screen" aria-hidden="true" hidden')
     .replace('<div class="overlay-inner">','<div class="overlay-inner modal-card">')

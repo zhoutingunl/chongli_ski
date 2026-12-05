@@ -51,7 +51,7 @@ def native_window(viewport, safe, gesture_right):
                 safeArea=rect(left, top, w-right, h-bottom),
                 menuButtons=dict(capsule=capsule),
                 gestureArea=rect(0, 0, gesture_right, h))
-    usable = (gesture_right, capsule['bottom']+8, w-right, h-bottom)
+    usable = (max(left, gesture_right), max(top, capsule['bottom']+8), w-right, h-bottom)
     return info, usable
 
 
@@ -338,7 +338,77 @@ def check_xhs_resize(page):
         expect(resort).to_have_attribute('aria-pressed', 'true')
 
 
-def check_xhs(browser, artifact):
+def assert_first_screen(panel, selector, count):
+    buttons = panel.locator(selector)
+    expect(buttons).to_have_count(count)
+    result = buttons.evaluate_all("""nodes => {
+      const clip = nodes[0].closest('.overlay-inner').getBoundingClientRect();
+      const panel = nodes[0].closest('#panel');
+      const clipped = nodes.filter(node => {
+        const box = node.getBoundingClientRect(), x = (box.left+box.right)/2, y = (box.top+box.bottom)/2;
+        return box.width < 1 || box.height < 1 || box.left < clip.left-.5 || box.top < clip.top-.5 ||
+          box.right > clip.right+.5 || box.bottom > clip.bottom+.5 || !node.contains(document.elementFromPoint(x,y));
+      }).map(node => node.dataset.value || node.dataset.act);
+      return {clipped, scroll: [panel.scrollTop, panel.closest('.overlay-inner').scrollTop]};
+    }""")
+    assert result == {'clipped': [], 'scroll': [0, 0]}, (selector, result)
+
+
+def tap_without_scroll(page, button):
+    box = locator_box(button)
+    page.touchscreen.tap(round(box['x']+box['width']/2), round(box['y']+box['height']/2))
+
+
+def check_config_sheets(page, out=None):
+    panel=page.locator('#panel')
+    close=panel.locator('[data-act=close-panel]')
+
+    page.locator('#home-rider').tap()
+    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 13)
+    tap_without_scroll(page, panel.locator('[data-choice=gear][data-value=board]'))
+    expect(panel.locator('[data-choice=gear][data-value=board]')).to_have_attribute('aria-pressed','true')
+    tap_without_scroll(page, panel.locator('[data-choice=gender][data-value=girl]'))
+    last=panel.locator('[data-choice=color]').last
+    tap_without_scroll(page, last)
+    expect(last).to_have_attribute('aria-pressed','true')
+    assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 13)
+    if out: page.screenshot(path=out/'wardrobe.png')
+    tap_without_scroll(page, close)
+
+    page.locator('#home-companion').tap()
+    assert_first_screen(panel, '[data-choice=companionId], [data-act=close-panel]', 6)
+    tap_without_scroll(page, panel.locator('[data-choice=companionId][data-value=bengal]'))
+    expect(panel.locator('[data-choice=companionId][data-value=bengal]')).to_have_attribute('aria-pressed','true')
+    if out: page.screenshot(path=out/'companion.png')
+    tap_without_scroll(page, close)
+
+    page.locator('#home [data-act=environment]').tap()
+    assert_first_screen(panel, '[data-choice=time], [data-choice=weather], [data-choice=artEnabled], [data-act=close-panel]', 16)
+    tap_without_scroll(page, panel.locator('[data-choice=artEnabled][data-value=on]'))
+    assert_first_screen(panel, '[data-choice=artScene]', 7)
+    scene=panel.locator('[data-choice=artScene][data-value=ink]')
+    tap_without_scroll(page, scene)
+    expect(scene).to_have_attribute('aria-pressed','true')
+    if out:
+        expect(page.locator('#toast.show')).to_have_count(0)
+        page.screenshot(path=out/'environment.png')
+    tap_without_scroll(page, close)
+
+
+def native_init(init, info, no_webgl=False):
+    return init + '\n(() => {\n' + f'''
+      const freeze = value => {{
+        for (const child of Object.values(value)) if (child && typeof child === 'object') freeze(child);
+        return Object.freeze(value);
+      }};
+      let info = freeze({json.dumps(info)});
+      Object.defineProperty(window.xhs.launchOptions.miniToolEnv, 'windowInfo', {{value: info}});
+      window.xhs.miniTool.getWindowInfo = async () => info;
+      window.__setNativeWindowInfo = next => {{ info = freeze(next); }};
+    ''' + (NO_WEBGL if no_webgl else '') + '\n})();'
+
+
+def check_xhs(browser, artifact, out=None):
     # This helper owns the offline CSP, browser API restrictions, and SDK
     # storage stub. Add only the read-only native window data for this test.
     fixture = runpy.run_path(str(Path(__file__).with_name('xhs-companions.py')))
@@ -350,22 +420,14 @@ def check_xhs(browser, artifact):
                 target = None
                 for viewport, safe, gesture_right in XHS_SCREENS:
                     info, usable = native_window(viewport, safe, gesture_right)
-                    init = fixture['INIT'] + '\n(() => {\n' + f'''
-                      const freeze = value => {{
-                        for (const child of Object.values(value)) if (child && typeof child === 'object') freeze(child);
-                        return Object.freeze(value);
-                      }};
-                      let info = freeze({json.dumps(info)});
-                      Object.defineProperty(window.xhs.launchOptions.miniToolEnv, 'windowInfo', {{value: info}});
-                      window.xhs.miniTool.getWindowInfo = async () => info;
-                      window.__setNativeWindowInfo = next => {{ info = freeze(next); }};
-                    ''' + (NO_WEBGL if mode == '2d' else '') + '\n})();'
+                    init = native_init(fixture['INIT'], info, mode == '2d')
                     with mobile_page(browser, viewport, origin=origin, init=init) as page:
                         page.goto(origin, wait_until='domcontentloaded')
                         expect(page.locator('#boot-status')).to_be_hidden(timeout=20_000)
                         sideways = check_app(page, viewport, usable=usable)
                         if mode == '3d':
                             check_lobby(page, wide=True)
+                            check_config_sheets(page, out if sideways else None)
                         cdp = page.context.new_cdp_session(page)
                         target = check_map(page, cdp, mode, sideways, target)
                         if mode == '3d':
@@ -376,9 +438,20 @@ def check_xhs(browser, artifact):
                         assert page.evaluate('window.__banned') == []
                     details = ''
                     if mode == '3d':
-                        details = ', lobby, pause and ski' if sideways else ', lobby and same-session resize'
+                        details = ', first-screen options, pause and ski' if sideways else ', first-screen options and same-session resize'
                     print(f'PASS XHS {viewport[0]}×{viewport[1]}: safe bounds, {mode} map swipe and trail tap{details}',
                           flush=True)
+
+            # A taller host bar makes the usable sideways sheet shorter and narrower.
+            viewport=(360, 780)
+            info, usable=native_window(viewport, (9, 86, 9, 28), 13)
+            with mobile_page(browser, viewport, origin=origin, init=native_init(fixture['INIT'], info, True)) as page:
+                page.goto(origin, wait_until='domcontentloaded')
+                expect(page.locator('#boot-status')).to_be_hidden(timeout=20_000)
+                assert check_app(page, viewport, usable=usable)
+                check_config_sheets(page, out)
+                assert page.evaluate('window.__banned') == []
+            print('PASS XHS 360×780 with tall host bar: all fitting, companion and environment options clickable without scrolling', flush=True)
 
 
 def check_web(browser, artifact):
@@ -401,7 +474,9 @@ def main():
     parser.add_argument('--web', type=Path, metavar='HTML', help='fully embedded standalone web release')
     parser.add_argument('--channel', default=os.getenv('CHROME_CHANNEL', 'chrome'),
                         help='Playwright Chromium channel (default: chrome)')
+    parser.add_argument('--out', type=Path, help='Save screenshots of the rotated sheets')
     args = parser.parse_args()
+    if args.out: args.out.mkdir(parents=True,exist_ok=True)
     if not (args.xhs or args.web):
         parser.error('supply --xhs, --web, or both')
     for artifact in filter(None, (args.xhs, args.web)):
@@ -412,7 +487,7 @@ def main():
         browser = pw.chromium.launch(channel=args.channel, args=[angle, '--ignore-gpu-blocklist', '--mute-audio'])
         try:
             if args.xhs:
-                check_xhs(browser, args.xhs)
+                check_xhs(browser, args.xhs, args.out)
             if args.web:
                 check_web(browser, args.web)
         finally:

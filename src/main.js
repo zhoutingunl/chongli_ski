@@ -171,7 +171,7 @@ function fittingCard(id,kind,name,selected){
   const poster=kind==='rider'?'<span class="fitting-model" style="'+modelStyle(id)+'"></span>':
     '<span class="pet-model" style="'+petStyle(id)+'"></span>';
   return '<div class="fitting-role" data-selected="'+selected+'"><button class="portrait-button" data-preview="'+id+'" data-kind="'+kind+'" aria-label="'+label+'">'+
-    poster+'<span class="portrait-render" aria-hidden="true"></span><span class="portrait-angle" aria-hidden="true">'+glyph('auto',13)+t('拖动','Drag')+
+    poster+'<span class="portrait-render" aria-hidden="true"></span><span class="portrait-angle" aria-hidden="true">'+glyph('auto',15)+
     '</span></button><button class="fitting-tag" data-choice="'+(kind==='rider'?'gender':'companionId')+
     '" data-value="'+id+'" aria-pressed="'+selected+'">'+name+'</button></div>';
 }
@@ -196,19 +196,17 @@ const portraits=portraitControls($('#panel'),{
   }
 });
 function fittingRoom(){
-  const garment='<fieldset class="fitting-colours"><legend>'+t('雪服配色','Outfit colours')+'</legend><div>'+swatches()+'</div></fieldset>';
-  const equipment='<fieldset><legend>'+t('滑行装备','Equipment')+'</legend>'+seg('gear',setupOptions.gear,prefs.gear)+'</fieldset>';
+  const garment='<div class="fitting-colours" role="group" aria-label="'+t('雪服配色','Outfit colours')+'">'+swatches()+'</div>';
+  const equipment='<div class="panel-head-tools" role="group" aria-label="'+t('滑行装备','Equipment')+'">'+seg('gear',setupOptions.gear,prefs.gear)+'</div>';
   const roles=setupOptions.gender.map(([id,name])=>fittingCard(id,'rider',label(name),prefs.gender===id)).join('');
-  return heading('RIDER','角色',t('雪服试穿','Fitting room'))+
-    '<div class="fitting-bar">'+equipment+'</div>'+
-    '<p class="fitting-hint">'+t('直接拖动图片观察，点名字选用。','Drag a portrait to look around. Tap the name to select.')+'</p>'+
+  return heading(t('雪服试穿','Fitting room'),equipment)+
     '<div class="fitting-rack" role="group" aria-label="'+label('角色')+'">'+roles+'</div>'+garment;
 }
 function companionRoom(){
   const cards=companionIds.map(id=>fittingCard(id,'pet',companionName(id),prefs.companionId===id)).join('');
-  return heading('COMPANION','伴滑',t('雪地伴跑','Snow companions'))+
-    '<div class="fitting-bar companion-bar"><p class="fitting-hint">'+t('直接拖动图片观察，点名字选它一起滑。','Drag a portrait to look around. Tap the name to ski together.')+'</p>'+
-    '<div class="segments">'+choice('companionId','off',companionName(null),prefs.companionId??'off','mountain')+'</div></div>'+
+  const none='<div class="panel-head-tools"><div class="segments">'+
+    choice('companionId','off',companionName(null),prefs.companionId??'off','mountain')+'</div></div>';
+  return heading(t('雪地伴跑','Snow companions'),none)+
     '<div class="fitting-rack pet-rack" role="group" aria-label="'+label('伴滑')+'">'+cards+'</div>'+
     (world?.flat?'<p class="panel-foot">'+t('伴跑模型仅在 3D 模式显示。','Companions appear in 3D mode only.')+'</p>':'');
 }
@@ -225,8 +223,7 @@ function setupText(){
   putMarkup($('#logo'),putMarkup($('.loading-crest'),emblem));
   putMarkup($('#lobby-name'),isDouyin?'崇礼滑雪':t('山脊之间<small>RIDGELINE</small>','Ridgeline<small>CHONGLI</small>'));
   $('#lobby-place').textContent=t('河北 · 崇礼','Chongli · Hebei');
-  putMarkup($('#lobby-title'),isDouyin?'山脊之间':t('万龙<span>·</span>云顶','Wanlong<span>·</span>Genting'));$('.lobby-english').hidden=isDouyin||prefs.language==='en';
-  $('#lobby-intro').textContent=t('从红花梁出发，滑向同一座山的两面。','Two ski resorts on opposite faces of Honghualiang.');
+  putMarkup($('#lobby-title'),isDouyin?'山脊之间':t('万龙<span>·</span>云顶','Wanlong<span>·</span>Genting'));
   $('#resort-label').textContent=t('出发雪场','Starting resort');
   $('#kit-label').textContent=t('我的装扮','My outfit');$('#kit-change').textContent=t('换装','Change');
   $('#home [data-act="records"]').textContent=rankings.title();
@@ -375,8 +372,7 @@ function mountMap(stage){
     hint.textContent=mode==='3d'?t('高差放大 ×','RELIEF ×')+mapElevationScale:t('平面雪道图','FLAT TRAIL MAP');
     stage.querySelector('.map-loading').hidden=true;
     const help=$('#map-help');
-    help.textContent=(mode==='3d'?t('拖动旋转','Drag to orbit'):t('拖动平移','Drag to pan'))+
-      t(' · 滚轮或双指缩放 · 单点选道，连续点两次直达起点',' · Scroll or pinch to zoom · Tap to select, double-tap to go to the trailhead');
+    help.textContent=t('连点雪道直达起点','Double-tap a trail to go to its start');
     syncMapSelection(map);
     map.showLifts(mapLifts);
   }
@@ -664,10 +660,10 @@ function paintHUD(){
 function nav(k,txt,cls=''){return '<button data-act="'+k+'" class="'+cls+'" aria-current="'+(page===k)+'">'+txt+'</button>';}
 function navMarkup(){
   const item=(k,name,c)=>nav(k,label(name),c);
-  if(screen==='home')return '<span class="nav-label">'+t('红花梁 · 山顶','HONGHUALIANG')+'</span>'+button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('companion','伴滑')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+nav('sources',t('地形资料','Terrain data'),'nav-small');
+  if(screen==='home')return button('close-panel',t('回到出发界面','Back to start'),'resume')+'<hr>'+item('rider','角色')+item('companion','伴滑')+item('map','雪场地图')+item('help','操作说明')+item('settings','设置')+nav('records',rankings.title())+nav('sources',t('地形资料','Terrain data'),'nav-small');
   const resume=screen==='base'?t('回到山脚','Back to the base'):screen==='trailhead'?t('回到起点','Back to trailhead'):screen==='summit'?t('回到山顶','Back to summit'):screen==='station'?t('回到站台','Back to station'):screen==='lift'?t('继续乘坐','Continue ride'):t('继续滑','Resume descent');
   const results=screen==='base'?nav('finish',t('本趟成绩','Run stats')):'';
-  return '<span class="nav-label">'+t('PAUSED · 暂停','PAUSED')+'</span>'+button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+item('companion','伴滑')+nav('records',rankings.title())+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
+  return button('close-panel',resume,'resume')+results+item('map','雪场地图')+'<hr>'+item('environment','环境')+(world?.flat?'':item('view','视角'))+item('rider','角色')+item('companion','伴滑')+nav('records',rankings.title())+'<hr>'+item('help','操作说明','nav-small')+item('settings','设置','nav-small')+button('restart',t('回到雪道起点','Return to trailhead'),'nav-small')+button('home',t('回到主界面','Main menu'),'nav-small');
 }
 function showOverlay(open){
   const overlay=$('#overlay');
@@ -713,7 +709,7 @@ function renderPanel(keep=false){
   if(page!=='rider'&&page!=='companion')portraits.hide();
   const p=$('#panel'),scroll=keep?p.scrollTop:0,openDetails=keep&&p.querySelector('.settings-detail')?.open;
   if(page==='view'){
-    putMarkup(p,heading('VIEW','视角')+'<div class="view-grid">'+availableViews().map(([id,txt])=>'<button class="view-tile" aria-pressed="'+(prefs.view===id)+'" data-choice="view" data-value="'+id+'">'+viewPicture(id)+'<b>'+label(txt)+'</b>'+(id===prefs.view?tick:'')+'</button>').join('')+'</div><p class="panel-foot">'+t('右上角一键切换第一人称和外部机位。拖动可环顾四周，点指南针回正。','Use the top camera switch for first or third person. Drag to look around and tap the compass to face forward.')+'</p>');
+    putMarkup(p,heading(label('视角'))+'<div class="view-grid">'+availableViews().map(([id,txt])=>'<button class="view-tile" aria-pressed="'+(prefs.view===id)+'" data-choice="view" data-value="'+id+'">'+viewPicture(id)+'<b>'+label(txt)+'</b>'+(id===prefs.view?tick:'')+'</button>').join('')+'</div>');
   }else if(page==='environment')putMarkup(p,environmentPanel(prefs,!world?.flat,inWorld()?world?.conditions?.sceneId:null));
   else if(page==='settings')putMarkup(p,settingsPanel(prefs,music.track,sourceText()+companionCredit())+cloudControls());
   else if(page==='help')putMarkup(p,controlsPanel());
@@ -738,11 +734,11 @@ function renderPanel(keep=false){
       '<button class="map-lift-toggle" data-act="map-lifts" aria-pressed="'+mapLifts+'">'+glyph('lift',14)+t('缆车','Lifts')+'</button>'+
       '<button class="map-skied-key" data-act="map-skied" aria-pressed="'+mapSkied+'"><i class="piste-ink" aria-hidden="true">✓</i>'+visited+'</button>';
     const controls=[['zoom-out','minus',t('缩小','Zoom out')],['recenter','compass',t('复位','Reset map')],['zoom-in','plus',t('放大','Zoom in')]];
-    putMarkup(p,heading('TRAIL MAP','双雪场',label('雪场地图'))+
+    putMarkup(p,heading(label('雪场地图'))+
       '<div class="map-regions">'+regions+'<p class="piste-progress"></p>'+button('clear-marks','','map-clear')+'</div>'+
       '<div class="map-layout"><div class="map-stage" data-map-mode="loading">'+
       '<canvas id="large-map" tabindex="0" aria-label="'+t('雪山模型，方向键旋转，正负号缩放；键盘选道请使用雪道目录。','Mountain map. Arrow keys orbit, plus and minus zoom. Use the trail list to select a trail with the keyboard.')+'"></canvas>'+
-      '<div class="map-stage-flag"><span aria-hidden="true">'+glyph('snow',22)+'</span><div><strong>'+resort('wanlong')+' × '+resort('genting')+'</strong><small class="map-stage-kicker">'+t('一座山 · 两个雪场','ONE MOUNTAIN · TWO RESORTS')+'</small></div></div>'+zoneKey+landmarks+liftPins+
+      '<div class="map-stage-flag"><span aria-hidden="true">'+glyph('snow',22)+'</span><div><strong>'+resort('wanlong')+' × '+resort('genting')+'</strong><small class="map-stage-kicker"></small></div></div>'+zoneKey+landmarks+liftPins+
       '<span class="map-compass" aria-hidden="true"><span>N</span><i class="map-compass-needle">↑</i></span>'+
       '<div class="map-loading" role="status">'+t('正在搭建雪山…','Building the mountain…')+'</div><div class="map-hover" hidden></div>'+
       '<div class="map-tools"><div class="map-legend" role="group" aria-label="'+t('按雪道难度筛选','Filter by trail difficulty')+'">'+legend+'</div><div class="map-zoom">'+controls.map(([act,icon,name])=>'<button data-act="'+act+'" aria-label="'+name+'" title="'+name+'">'+glyph(icon)+'</button>').join('')+'</div></div></div>'+
@@ -757,14 +753,14 @@ function renderPanel(keep=false){
     const s=world.sim,r=s.route;
     const lift=data.lifts.find(l=>l.id===r.finishLiftId);
     const place=r.finishKind==='training-runout'?t('训练场减速区','Training runout'):lift?label(lift.name)+t('下站',' base station'):r.destination==='wanlong'?label('万龙雪具大厅')+' · '+label('龙宫酒店'):label('云顶滑雪大厅')+' · '+label('云顶大酒店');
-    putMarkup(p,heading('ARRIVAL',r.finishKind==='training-runout'?'终点':'山脚',t('抵达','Arrived at ')+resort(r.destination))+'<p class="finish-summary">'+label(r.name)+'</p><p class="credit-text">'+place+'</p><div class="metrics">'+[[t('滑行距离','Distance'),km(s.travel)],[t('本次用时','Time'),formatTime(s.elapsed)],[t('最高时速','Top speed'),Math.round(s.maxSpeed*3.6)+' km/h']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><div class="finish-actions">'+button('lift',glyph('lift',20)+t('乘索道上山','Ride lift up'),'launch')+button('restart',t('再滑一次','Another descent'),'quiet-button')+button('records',rankings.title(),'quiet-button')+'</div>');
-  }else if(page==='sources')putMarkup(p,heading('TERRAIN','资料',t('地形与影像','Terrain and imagery'))+sourceText());
+    putMarkup(p,heading(t('抵达','Arrived at ')+resort(r.destination))+'<p class="finish-summary">'+label(r.name)+'</p><p class="credit-text">'+place+'</p><div class="metrics">'+[[t('滑行距离','Distance'),km(s.travel)],[t('本次用时','Time'),formatTime(s.elapsed)],[t('最高时速','Top speed'),Math.round(s.maxSpeed*3.6)+' km/h']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div><div class="finish-actions">'+button('lift',glyph('lift',20)+t('乘索道上山','Ride lift up'),'launch')+button('restart',t('再滑一次','Another descent'),'quiet-button')+button('records',rankings.title(),'quiet-button')+'</div>');
+  }else if(page==='sources')putMarkup(p,heading(t('地形与影像','Terrain and imagery'))+sourceText());
   else{
     const lost=page==='lost',light=lost&&isMiniTool;
     const detail=light?t('三维画面已中断。轻量雪道视图可以继续选道和滑行。','The 3D scene stopped. Use the lightweight trail view to choose trails and ski.'):
       lost?t('图形上下文已中断，重新载入可回到山顶。','The graphics context was interrupted. Reload to return to the summit.'):
       t('雪场资源读取失败，可以重试。','Retry loading the mountain assets.');
-    putMarkup(p,heading('HONGHUALIANG','红花梁',t('雪场未能载入','Unable to load the mountain'))+'<div class="recovery"><p class="credit-text">'+detail+'</p>'+button(light?'flat-mode':lost?'reload':'retry',light?t('使用轻量视图','Use lightweight view'):t('重新载入','Reload'),'launch')+'</div>');
+    putMarkup(p,heading(t('雪场未能载入','Unable to load the mountain'))+'<div class="recovery"><p class="credit-text">'+detail+'</p>'+button(light?'flat-mode':lost?'reload':'retry',light?t('使用轻量视图','Use lightweight view'):t('重新载入','Reload'),'launch')+'</div>');
   }
   if(page==='rider'||page==='companion')portraits.hydrate();
   if(openDetails&&p.querySelector('.settings-detail'))p.querySelector('.settings-detail').open=true;
@@ -824,14 +820,14 @@ function currentMapActions(){
 }
 function mapAction(){
   const r=highlightedMapRoute(),[primary,other]=currentMapActions();
-  const text={trailhead:t('前往雪道起点','Visit trailhead'),choose:t('请先点选雪道','Choose a trail first'),
+  const text={trailhead:t('前往雪道起点','Visit trailhead'),choose:t('前往雪道起点','Visit trailhead'),
     summit:t('从山顶滑向道口','Ski to the entrance'),resume:t('继续滑行','Resume descent'),
     junction:t('在前方岔口转入','Take the upcoming junction'),join:t('沿此线路滑行','Join this trail')};
   const ready=primary!=='choose';
   const survey=r?.geometrySource==='resort-diagram'?t(' · 雪场图估绘',' · Traced from resort map'):r?.geometrySource==='shared-alignment'?t(' · 共用雪道段',' · Shared piste section'):'';
   const course=r?.pisteDistance?t(' · 滑至终点 ',' · Through to finish ')+km(r.length):'';
-  const name=r?label(r.name):t('点地图上的雪道，或从目录选择','Tap a trail on the map or choose from the list');
-  putMarkup($('#map-action'),'<div class="map-selection" aria-live="polite"><small>'+t('当前选线','SELECTED TRAIL')+'</small><strong class="map-selected-name"></strong>'+
+  const name=r?label(r.name):t('选择雪道','Choose a trail');
+  putMarkup($('#map-action'),'<div class="map-selection" aria-live="polite"><strong class="map-selected-name"></strong>'+
     (r?'<span class="fine">'+label(difficultyName[r.difficulty])+t(' · 垂降 ',' · Drop ')+r.pisteDrop+' m'+course+survey+mapSkiedBadge(r)+'</span>':'')+'</div>'+
     '<div class="map-travel"><button class="launch" data-act="apply-route" '+(ready?'':'disabled')+'>'+text[primary]+'</button>'+
     (other?button('join-map-route',text[other],'quiet-button'):'')+'</div>');

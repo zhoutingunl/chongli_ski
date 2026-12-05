@@ -51,7 +51,8 @@ def check_lobby(browser, base):
             panel.locator('[data-choice=gear][data-value=board]').click()
             swatches = panel.locator('[data-choice=color]')
             rows = swatches.evaluate_all('buttons=>buttons.map(b=>Math.round(b.getBoundingClientRect().top))')
-            assert len(rows) == 6 and rows[0] == rows[1] == rows[2] < rows[3] == rows[4] == rows[5], rows
+            palette_rows = 1 if width > height and width >= 620 else 2
+            assert len(rows) == 6 and len(set(rows)) == palette_rows, (width, height, rows)
             colour = swatches.last
             name = colour.get_attribute('aria-label')
             colour.click()

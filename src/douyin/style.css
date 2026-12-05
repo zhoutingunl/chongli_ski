@@ -8,11 +8,10 @@ html[data-douyin] #hud .game-top,html[data-douyin] #hud .hud-reading{top:var(--d
 html[data-douyin] #overlay:not(.lobby-fitting) .overlay-inner,html[data-douyin] #overlay.lobby-fitting{padding-top:var(--douyin-top)}
 html[data-douyin] #overlay #panel [data-act="close-panel"],html[data-douyin] .lobby-mast .icon-disc{min-width:44px;min-height:44px}
 @media (orientation:landscape) and (max-height:530px){
-  html[data-douyin] #overlay.map-page .panel-head .panel-kicker{display:none}
   html[data-douyin] #overlay.map-page .map-stage{height:clamp(125px,calc(100vh - var(--douyin-top) - 158px),270px)}
 }
 html[data-douyin] #boot-status{margin:0 0 .55rem;font-size:12px;color:#f6e9d0}
-html[data-douyin] #boot-status[hidden],html[data-douyin] .lobby-english{display:none!important}
+html[data-douyin] #boot-status[hidden]{display:none!important}
 html[data-douyin] #hud{--pad-key:clamp(44px,9.4vh,55px)}
 html[data-douyin] .hud-tools button,html[data-douyin] .dir-key,html[data-douyin] #view-shortcut{min-width:44px;min-height:44px}
 html[data-douyin] #overlay.screen:not(.active){visibility:hidden;opacity:0;pointer-events:none}

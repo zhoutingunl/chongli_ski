@@ -23,7 +23,7 @@ def product(page,url,out):
     assert panel.locator('[data-preview][data-kind=pet]').count()==4
     assert panel.locator('[data-choice=companionId][data-value=off][aria-pressed=true]').count()==1
     assert panel.locator('.portrait-render').count()==4
-    assert panel.locator('[data-preview=bengal]').inner_text()=='拖动'
+    assert '拖动观察' in panel.locator('[data-preview=bengal]').get_attribute('aria-label')
     panel.locator('[data-choice=companionId][data-value=bengal]').click()
     page.screenshot(path=out/'companion.png')
     panel.locator('[data-act=close-panel]').click()

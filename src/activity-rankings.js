@@ -105,12 +105,12 @@ export function createRankings(redraw,visibleTab){
     const outside=mine?.status==='OVER_LIMIT'&&ownSubmission(tab)>0;
     const rank=validMine?'#'+mine.rank:outside?'500+':mine?.status==='OVER_LIMIT'||!mine&&ownSubmission(tab)>0?t('待确认','Unconfirmed'):t('未上榜','Not ranked');
     const metric=tab==='distance'?t('累计里程','Total distance'):t('探索雪道数','Unique pistes');
-    const detail=tab==='distance'?t('所有实际滑行距离都计入，重复滑同一条雪道也累计。','All distance skied counts, including repeat runs.'):
-      t('万龙与云顶的具名雪道，每条只计一次。','Each named piste across Wanlong and Genting counts once.');
+    const detail=tab==='distance'?t('重复滑行也累计','Repeat runs count'):
+      t('每条雪道只计一次','Each named piste counts once');
     const tabs=[['distance',t('累计里程','Total distance')],['explored',t('探索雪道数','Unique pistes')]]
       .map(([key,name])=>'<button data-choice="recordTab" data-value="'+key+'" aria-pressed="'+(tab===key)+'">'+name+'</button>').join('');
     const icon='<svg viewBox="0 0 132 70" aria-hidden="true" fill="none"><path d="M1 65 36 30l14 13L81 9l50 56M12 65l24-24 14 13L81 22l39 43M25 65l11-11 14 12L81 36l26 29M60 65l21-17 17 17" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-    let body='<section class="ski-board"><header class="ski-board-head"><div><h2>'+title()+'</h2><p>'+t('万龙与云顶','Wanlong & Genting')+'</p></div>'+icon+
+    let body='<section class="ski-board"><header class="ski-board-head"><div><h2>'+title()+'</h2></div>'+icon+
       '<button class="icon-disc" data-act="close-panel" aria-label="'+t('关闭','Close')+'">'+glyph('close',18)+'</button></header>'+
       '<div class="ski-board-tabs" role="group" aria-label="'+t('统计项目','Ranking metric')+'">'+tabs+'</div>'+
       '<div class="ski-board-caption">'+(publicMode?'<b>'+t('总榜','All time')+'</b>':'')+'<span>'+detail+'</span></div>';

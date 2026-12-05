@@ -39,7 +39,7 @@ button:focus {outline:2px solid #e8c583;outline-offset:2px}
 @media (max-height:390px) and (min-width:450px) and (max-width:1100px) {
   .lobby-stage {grid-template-rows:minmax(min-content,1fr) auto}
   .lobby-title {padding:4px 0 5px}
-  #lobby-place,.lobby-english {display:none}
+  #lobby-place {display:none}
   #lobby-title {font-size:36px}
   .departure-panel {padding:5px 8px 6px}
   .lobby-footer {grid-column:2;grid-row:2;align-self:end}
