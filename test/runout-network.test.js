@@ -198,6 +198,7 @@ test('训练道口按住加速可直接续滑；远离终点和跳跃中不触�
   assert.equal(sim.continueAtBase(),false);sim.airborne=false;sim.y=sim.ground;
   sim.tick(1/30,{boost:true});
   assert.equal(sim.route.approach.target,'芍药花');assert.equal(sim.mode,'run');
+  assert.equal(sim.rankSettlementPending,true);
   assert.ok(sim.travel>650&&sim.travel<651);
 });
 

@@ -14,7 +14,7 @@ import {TrailMap} from './map.js';
 import {mapDifficultyMatches,mapElevationScale,mapLiftMarkers,mapResortColors,mapResortPeaks,mapRouteSide,mapTrailColors} from './piste-map-data.js';
 import {changeMapSort,defaultMapSort,mapSortFields,mapTravelActions,sortedMapRoutes} from './map-routes.js';
 import {ActivityMeter,activityTotals,mergeSkiProgress} from './ski-engagement.js';
-import {createRankings,rankSubmissionKey} from './activity-rankings.js';
+import {createRankings,rankPendingKey,rankSubmissionKey} from './activity-rankings.js';
 import {descentTotals} from './piste-splits.js';
 import {baseDirections} from './base-guide.js';
 import {createPisteProgress,readPisteMarks} from './piste-progress.js';
@@ -488,6 +488,9 @@ function saveActivity(sim,force=false){
     store(activityKey,activity);scheduleCloud();
   }
 }
+function settleRankings(){
+  rankings.sync(activityTotals(activity,pisteProgress.publicPistes));
+}
 function checkpoint(){
   if(screen==='run'&&world)saveActivity(world.sim,true);
 }
@@ -506,7 +509,8 @@ function saveDescent(sim){
 function worldEvent(type,arg){
   if(type==='companion-error'){announce(t('伙伴未载入，可在换装中重选','Could not load the companion. Select it again in Outfit.'));return;}
   if(type==='grove')return;
-  if(screen==='run'&&(type==='hud'||type==='finish'))saveActivity(arg,type==='finish');
+  const joinedRunout=screen==='run'&&type==='hud'&&arg.rankSettlementPending;
+  if(screen==='run'&&(type==='hud'||type==='finish'))saveActivity(arg,type==='finish'||joinedRunout);
 
   if(type==='hud'&&screen==='run'){
     if(arg.feedback&&(!feedback||feedback.source!==arg.feedback))feedback={source:arg.feedback,landing:0,tree:0,skier:0};
@@ -520,12 +524,13 @@ function worldEvent(type,arg){
     }
   }
   if((type==='hud'||type==='finish')&&screen==='run')reportDiscoveries(arg);
+  if(joinedRunout){arg.rankSettlementPending=false;settleRankings();}
   if(type==='hud'&&inWorld()&&!page){
     if(screen==='run'&&arg.route?.id!==routeId)routeId=arg.route.id;
     paintHUD();sound.update(screen==='lift'?3:arg.speed,(arg.skid||0)*.65+(arg.brake||0)*.6,document.hidden);refreshMusic();}
   if(type==='finish'&&!recorded){
     recorded=true;screen='base';saveDescent(arg);
-    rankings.sync(activityTotals(activity,pisteProgress.publicPistes));
+    settleRankings();
     gameVibration('heavy');scheduleCloud(3000);clearInputs();hudVisible(true);paintHUD();refreshMusic();
   }
   if(type==='disembark'){routeId=arg.route.id;screen=arg.mode;recorded=false;summitChoice='';
@@ -1037,7 +1042,9 @@ function action(a){
     if(!world?.beginRide())return;
     if(screen==='run'&&world.sim.continuedFrom)saveDescent(world.sim);
     if(screen==='run'||screen==='base'){saveActivity(world.sim,true);scheduleCloud(3000);}
-    reportDiscoveries(world.sim);showLiftSummary(world.sim);screen='lift';page='';clearInputs();showOverlay(false);world.pause(false);hudVisible(true);paintHUD();refreshMusic();return;
+    reportDiscoveries(world.sim);
+    if(screen==='run'&&world.sim.travel>0){world.sim.rankSettlementPending=false;settleRankings();}
+    showLiftSummary(world.sim);screen='lift';page='';clearInputs();showOverlay(false);world.pause(false);hudVisible(true);paintHUD();refreshMusic();return;
   }
   if(a==='skip-lift')return world?.leaveRide();
 }
@@ -1096,7 +1103,7 @@ document.addEventListener('keyup',e=>{const was=keys.delete(e.code);if(was&&e.co
 window.addEventListener('pagehide',checkpoint);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){checkpoint();clearInputs();if(inWorld()&&!page)openPanel('view');if(busy)restoreRequested=true;sound.update(0,0,true);}
-  else if(screen==='home')sound.update(0,0);
+  else {if(screen==='home')sound.update(0,0);rankings.resume();}
   refreshMusic();
 });
 window.addEventListener('blur',()=>{clearInputs();if(inWorld()&&!page&&!busy)openPanel('view');});
@@ -1186,13 +1193,14 @@ function finishBoot(){
     $('#boot-status').hidden=true;
     for(const b of $$('[data-start-ready]'))b.disabled=false;
   }
+  rankings.resume({verify:true});
   if(engagementAvailable('cloud'))syncCloud(false);
   if(sharedRouteId)ensureData().then(()=>{const r=data.allRoutes.find(r=>r.id===sharedRouteId);
     if(r){routeId=r.id;prefs.resort=r.resort;homeChoices();}
   }).catch(()=>{});
   if(document.documentElement.dataset.startPanel==='map')openPanel('map');
 }
-const platformReady=initializePlatform([prefKey,recordKey,pisteKey,activityKey,deviceKey,rankSubmissionKey],stage=>{
+const platformReady=initializePlatform([prefKey,recordKey,pisteKey,activityKey,deviceKey,rankSubmissionKey,rankPendingKey],stage=>{
   announce(stage==='read'?t('无法读取存档，本次仍可滑行','Saved data unavailable. You can still ski.'):
     t('未能确认保存，重新打开后可能丢失本次改动。','Save could not be confirmed. Changes may be lost after reopening.'));
 });

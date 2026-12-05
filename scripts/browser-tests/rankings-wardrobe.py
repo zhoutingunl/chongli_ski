@@ -42,7 +42,7 @@ NATIVE="""(() => {
     getMyRank:async ({board,period})=>{
       window.testRanks.push(['mine',board,period]);
       denyIfRequested();
-      return stored[board]?{status:'EXACT',rank:15,score:stored[board]}:{status:'UNRANKED'};
+      return stored[board]?{status:'EXACT',rank:15,score:stored[board]}:{status:'NOT_PARTICIPATING'};
     },
     submitScore:async ({board,score})=>{
       window.testRanks.push(['submit',board,score]);
@@ -214,6 +214,53 @@ def check_native(browser,origin,out):
     page.close()
     print('PASS packaged read-only leaderboards, finish-only scores, denied permission, fitting room and native art styles without an author hint',flush=True)
 
+def check_runout_settlements(browser,origin):
+    for route, mode in [('genting-piste-3a','board'),('genting-venue-moguls','continue')]:
+        page=browser.new_page(viewport={'width':844,'height':390},has_touch=True,is_mobile=True)
+        page.add_init_script(platform.INIT+'\n'+NATIVE)
+
+        def observe_world(req):
+            response=req.fetch()
+            req.fulfill(response=response,body=response.text()+platform.WORLD_HOOK)
+
+        page.route('**/world.js',observe_world)
+        try:
+            page.goto(origin)
+            page.locator('#home [data-act=map]:enabled').tap(timeout=25000)
+            panel=page.locator('#panel')
+            panel.locator('.route-choice[data-value='+route+']').tap(timeout=25000)
+            panel.locator('[data-act=apply-route]:enabled').tap()
+            page.locator('#station-card [data-act=launch-trail]').tap(timeout=90000)
+            page.wait_for_function("window.testWorld?.sim.mode==='run'")
+            page.evaluate('''mode=>{
+              const world=window.testWorld,s=world.sim,r=s.route,along=r.length-(mode==='board'?24:20);
+              const f=r.glideFrame(along),y=s.data.height(f.x,f.z);
+              const split=s.pisteName(r.resort+'/'+r.name);
+              if(split)s.splits.add(split,620,60);
+              Object.assign(s,{along,x:f.x,z:f.z,y,ground:y,speed:mode==='board'?0:9,travel:620,
+                elapsed:60,heading:f.angle,travelHeading:f.angle});
+              s.surface();
+              if(mode==='continue')world.input.boost=true;
+            }''',mode)
+            if mode=='board':
+                lift=page.locator('#near-lift')
+                lift.wait_for()
+                assert page.evaluate('window.testWorld.sim.mode')=='run'
+                assert not rank_submits(page)
+                lift.tap()
+                page.locator('#lift-strip:not([hidden])').wait_for()
+            else:
+                page.wait_for_function("window.testWorld.sim.route.approach?.target==='芍药花'")
+                page.evaluate('window.testWorld.input.boost=false')
+                assert page.evaluate('window.testWorld.sim.mode')=='run'
+            page.wait_for_function("window.testRanks.some(([kind,board])=>kind==='submit'&&board===1)",timeout=7000)
+            assert sum(call[1]==1 for call in rank_submits(page))==1
+            assert page.locator('#base-summary').is_hidden()
+            print('PASS XHS ranking auto-submit from runout '+mode,flush=True)
+        finally:
+            page.close()
+
+
 def check_preview(browser,html):
     page=browser.new_page(viewport={'width':390,'height':844},has_touch=True,is_mobile=True)
     page.add_init_script("localStorage.setItem('ridgeline.preferences.v1',JSON.stringify("+CONFIG+"));")
@@ -240,12 +287,15 @@ def check_preview(browser,html):
 def main():
     parser=argparse.ArgumentParser()
     for arg in ('zip','html','out'):parser.add_argument(arg,type=Path)
+    parser.add_argument('--settlement-only',action='store_true')
     args=parser.parse_args();args.out.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as temp, sync_playwright() as playwright:
         with ZipFile(args.zip) as archive:archive.extractall(temp)
         browser=playwright.chromium.launch(channel='chrome',args=['--use-angle=metal','--ignore-gpu-blocklist','--mute-audio'])
-        with platform.served(temp) as origin:check_native(browser,origin,args.out)
-        check_preview(browser,args.html.resolve())
+        with platform.served(temp) as origin:
+            check_runout_settlements(browser,origin)
+            if not args.settlement_only:check_native(browser,origin,args.out)
+        if not args.settlement_only:check_preview(browser,args.html.resolve())
         browser.close()
 
 if __name__=='__main__':main()

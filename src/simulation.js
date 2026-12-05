@@ -39,7 +39,7 @@ export class Descent {
     this.moves.reset();
     this.automatic=new AutomaticTurns();this.autoSkating=false;this.straightTuck=0;this.route = route; this.mode = 'run'; this.gear = avatarGear(this.opts);
     this.junctions=this.navigation?.stationsOn(route)||[];
-    this.pisteVisits=new Map();this.splits=new PisteSplits();this.continuedFrom=null;
+    this.pisteVisits=new Map();this.splits=new PisteSplits();this.continuedFrom=null;this.rankSettlementPending=false;
     this.feedback={landing:0,tree:0,skier:0};
     this.offPisteRest=this.runoutRest=0;
     this.lastTreeHit=-Infinity;
@@ -164,6 +164,8 @@ export class Descent {
     if(!['finished','run'].includes(this.mode)||this.airborne)return false;
     const stopped=this.mode==='finished';
     if(!next&&(!stopped||!Number.isFinite(openHeading)))return false;
+    // Continuing through a runout in motion bypasses the stopped finish.
+    if(!stopped)this.rankSettlementPending=true;
     this.continuedFrom??={id:this.route.id,name:this.route.name};
     this.mode='run';
     if(stopped){
