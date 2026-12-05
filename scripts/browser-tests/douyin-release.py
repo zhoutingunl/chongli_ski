@@ -65,6 +65,41 @@ def ready(page,origin):
     assert page.locator('#home').inner_text().count('游戏')==0
     check_layout(page)
 
+def check_wardrobe(page,out=None):
+    panel=page.locator('#panel')
+    portraits=panel.locator('.portrait-button[data-kind=rider] .fitting-model')
+
+    def assert_posters(gear):
+        posters=portraits.evaluate_all("""async cards=>await Promise.all(cards.map(async el=>{
+          const style=getComputedStyle(el), id=el.closest('[data-preview]').dataset.preview;
+          if(style.backgroundImage==='none')return {id,image:'none'};
+          const image=new Image();
+          image.src=style.backgroundImage.slice(5,-2);
+          await image.decode();
+          return {id, src:new URL(image.src).pathname, rows:style.backgroundPosition.split(' ').map(parseFloat),
+            size:style.backgroundSize, pixels:[image.naturalWidth,image.naturalHeight],
+            visible:style.visibility==='visible' && el.offsetWidth>0 && el.offsetHeight>0};
+        }))""")
+        assert [p['id'] for p in posters]==['male','female','boy','girl'],posters
+        for i,p in enumerate(posters):
+            assert p.get('src','').endswith('/assets/art/fitting-'+gear+'.webp'),posters
+            assert p['size']=='1200% 1200%' and p['pixels']==[924,1320] and p['visible'],p
+            assert abs(p['rows'][1]-i*300/11)<.001,p
+        assert not panel.locator('.portrait-render canvas').count(), 'first open should not need a live canvas'
+        return posters
+
+    page.locator('#home-rider').tap()
+    assert_posters('board')
+    assert panel.locator('[data-choice=gender][data-value=boy]').get_attribute('aria-pressed')=='true'
+    if out: page.screenshot(path=out/'wardrobe_first_open.png')
+    panel.locator('[data-choice=color]').last.tap()
+    assert assert_posters('board')[2]['rows'][0]==100
+    panel.locator('[data-choice=gear][data-value=ski]').tap()
+    assert assert_posters('ski')[2]['rows'][0]==100
+    panel.locator('[data-choice=gear][data-value=board]').tap()
+    panel.locator('[data-act=close-panel]').tap()
+
+
 def run_world(browser,origin,out):
     landscape={'width':844,'height':390}
     context=browser.new_context(viewport=landscape,has_touch=True,is_mobile=True)
@@ -91,6 +126,7 @@ def run_world(browser,origin,out):
     panel=page.locator('#panel')
     check_below_host(home.locator('.top-tools [data-act=sound]'))
     check_below_host(home.locator('#lobby-title'))
+    check_wardrobe(page,out)
     home.locator('[data-act=records]').tap()
     close=panel.locator('[data-act=close-panel]')
     check_below_host(close)
@@ -157,7 +193,7 @@ def run_world(browser,origin,out):
     page.locator('#home [data-act=start]:enabled').wait_for()
     assert '哈士奇' in page.locator('#kit-companion').inner_text()
     context.close()
-    print('PASS landscape 3D map and descent, controls and orientation pause, pet textures, ink scene, local storage',flush=True)
+    print('PASS first-open wardrobe (all four riders), landscape 3D map and descent, controls and orientation pause, pet textures, ink scene, local storage',flush=True)
 
 def run_fallback(browser,origin):
     context=browser.new_context(viewport={'width':360,'height':640},has_touch=True,is_mobile=True)
@@ -175,6 +211,7 @@ def run_fallback(browser,origin):
     check_portrait_hint(page)
     page.set_viewport_size({'width':640,'height':360})
     check_layout(page)
+    check_wardrobe(page)
     page.locator('#home [data-act=start]:enabled').tap()
     page.locator('#flat-view:not([hidden])').wait_for(timeout=60000)
     page.wait_for_function("""() => {

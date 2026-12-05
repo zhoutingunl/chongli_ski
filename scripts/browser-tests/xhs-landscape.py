@@ -374,7 +374,7 @@ def check_config_sheets(page, out=None):
     tap_without_scroll(page, last)
     expect(last).to_have_attribute('aria-pressed','true')
     portrait=panel.locator('[data-preview=girl] .fitting-model')
-    assert portrait.evaluate('async el => {const image=new Image(); image.src=el.style.backgroundImage.slice(5,-2); await image.decode(); return image.naturalWidth===924 && image.naturalHeight===1320 && el.style.backgroundSize==="1200% 1200%" && el.style.backgroundPosition.startsWith("100%");}')
+    assert portrait.evaluate('async el => {const image=new Image(); image.src=el.style.backgroundImage.slice(5,-2); await image.decode(); return image.naturalWidth===924 && image.naturalHeight===1320 && getComputedStyle(el).backgroundSize==="1200% 1200%" && el.style.backgroundPosition.startsWith("100%");}')
 
     assert_first_screen(panel, '[data-choice=gear], [data-choice=gender], [data-choice=color], [data-act=close-panel]', 19)
     if out: page.screenshot(path=out/'wardrobe.png')

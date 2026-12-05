@@ -130,6 +130,10 @@ function switchCamera(view){
   world?.cameraChanged();showCameraMode();save();if(watching())hudVisible(true);
 }
 const fittingAtlas=gear=>import.meta.env.BASE_URL+'assets/art/fitting-'+gear+'.webp';
+const fittingRows=riderRoles.length*3;
+// Keep the atlas dimensions out of generated markup. Douyin's passive
+// template filter would discard the complete per-card image style.
+document.documentElement.style.setProperty('--fitting-atlas-size',`${100*colourKeys.length}% ${100*fittingRows}%`);
 const colourLabel=(index,look)=>t('配色 '+(index+1)+' · '+look.colour,'Colour '+(index+1)+' · '+look.englishColour);
 function swatches(){
   return colourKeys.map((id,index)=>{
@@ -141,9 +145,8 @@ function swatches(){
 const riderColour=role=>role===prefs.gender?prefs.color:fittingColour(role,prefs.outfits);
 function modelStyle(role,angle=0){
   const x=colourKeys.indexOf(riderColour(role)),y=riderRoles.indexOf(role)*3+angle;
-  const rows=riderRoles.length*3;
-  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-size:'+100*colourKeys.length+'% '+100*rows+
-    '%;background-position:'+(100*x/(colourKeys.length-1))+'% '+(y*100/(rows-1))+'%';
+  return 'background-image:url('+fittingAtlas(prefs.gear)+');background-position:'+
+    (100*x/(colourKeys.length-1))+'% '+(y*100/(fittingRows-1))+'%';
 }
 const petAtlas=import.meta.env.BASE_URL+'assets/art/fitting-pets.webp';
 function petStyle(id,angle=2){
